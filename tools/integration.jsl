@@ -442,6 +442,11 @@ if arguments[1] == 'release' and arguments[2] == 'view' then
   if process.env('FORGE_MOCK_GH_MISSING') == '1' and not arguments[4] then
     error('mock release not found')
   end
+  if arguments[4] == '--json' and arguments[5] == 'body' then
+    print(process.env('FORGE_MOCK_GH_BODY') or '{"body":""}')
+    return
+  end
+
   if process.env('FORGE_MOCK_FAIL_LIST') == '1' and arguments[4] == '--json' then
     error('mock release asset listing failed')
   end
@@ -457,9 +462,9 @@ local jessBin = process.env('JESS_BIN') or util.checked('which', { 'jess' }):gsu
 
 for _, profileCase in {
   { id = 'upstream', repository = 'https://gitlab.com/OpenMW/openmw.git', ref = 'master',
-    releaseTag = 'das-uberbranch', expectedFeature = '"vulkan":false' },
+    releaseTag = 'upstream', expectedFeature = '"vulkan":false' },
   { id = 'clockwork', repository = 'https://gitlab.com/OursCodeur/openmw.git', ref = 'clockwork-alpha',
-    releaseTag = 'das-uberbranch-clockwork', expectedFeature = '"vulkan":true' },
+    releaseTag = 'das-uberbranch', expectedFeature = '"vulkan":true' },
 } do
   local configOutputPath = scratch .. '/preflight-config-' .. profileCase.id
   util.write(configOutputPath, '')
@@ -1287,6 +1292,7 @@ publisherEnv.FORGE_INPUT_FINGERPRINT = inputFingerprint
 publisherEnv.FORGE_RESOLVED_SOURCE_SHA = fakeRevision
 publisherEnv.FORGE_INPUTS_JSON = inputIdentity
 publisherEnv.FORGE_RELEASE_PROFILE = 'upstream'
+publisherEnv.FORGE_MOCK_GH_BODY = json.encodeTable { body = sourceText }
 local function publishFixture(env: { [string]: string }, explicitProfile: boolean?): dream_process_Result
   local args = { 'run', '--trusted', '--package', '.', 'tools/uberbranch.jsl' }
   if explicitProfile then
@@ -1345,8 +1351,18 @@ util.write(mockLog, '')
 local published = publishFixture(publisherEnv, true)
 check(published.success, 'verified release candidate should reach fake gh: ' .. (published.stderr or ''))
 local releaseLog = util.file(mockLog)
-check(releaseLog:find('release\tupload\tdas-uberbranch', 1, true) ~= nil,
-  'publisher must upload the validated artifacts to das-uberbranch')
+check(releaseLog:find('release\tupload\t' .. uberConfig.releaseTag, 1, true) ~= nil,
+  'publisher must upload the validated artifacts to ' .. uberConfig.releaseTag)
+
+local foreignRelease = table.clone(publisherEnv)
+foreignRelease.FORGE_MOCK_GH_BODY = json.encodeTable { body = 'OpenMW repository: https://gitlab.com/OursCodeur/openmw.git\nOpenMW requested ref: clockwork-alpha\n' }
+util.write(mockLog, '')
+local rejectedForeign = publishFixture(foreignRelease)
+check(not rejectedForeign.success
+  and (rejectedForeign.stderr or ''):find('release currently belongs to a different OpenMW source', 1, true) ~= nil,
+  'publisher must refuse a release that belongs to a different OpenMW source')
+check(util.file(mockLog):find('release\tupload', 1, true) == nil,
+  'a release owned by another source must never receive uploads')
 
 local mismatchedIdentity = table.clone(publisherEnv)
 mismatchedIdentity.FORGE_INPUT_FINGERPRINT = string.rep('b', 64)
@@ -1374,9 +1390,9 @@ util.write(mockLog, '')
 local updated = publishFixture(updatingEnv)
 check(updated.success, 'rolling prerelease must replace old qualified archives')
 local updateLog = util.file(mockLog)
-check(updateLog:find('release\tdelete-asset\tdas-uberbranch\topenmw-0.50.0-Linux-64Bit.tar.gz', 1, true) ~= nil,
+check(updateLog:find('release\tdelete-asset\t' .. uberConfig.releaseTag .. '\topenmw-0.50.0-Linux-64Bit.tar.gz', 1, true) ~= nil,
   'rolling release must prune old main archives')
-check(updateLog:find('release\tdelete-asset\tdas-uberbranch\topenmw-0.50.0-Linux-64Bit-debug.tar.gz', 1, true) ~= nil,
+check(updateLog:find('release\tdelete-asset\t' .. uberConfig.releaseTag .. '\topenmw-0.50.0-Linux-64Bit-debug.tar.gz', 1, true) ~= nil,
   'rolling release must prune matching old debug archives')
 check(updateLog:find('KEEP.bin', 1, true) == nil,
   'rolling release must preserve unrelated release assets')
@@ -1387,8 +1403,8 @@ util.write(mockLog, '')
 local replacedMarker = publishFixture(markedEnv)
 check(replacedMarker.success, 'existing release with checksum marker must be replaceable')
 local markedLog = util.file(mockLog)
-local markerDeleted = markedLog:find('release\tdelete-asset\tdas-uberbranch\tSHA256SUMS\t--yes', 1, true)
-local payloadStarted = markedLog:find('release\tupload\tdas-uberbranch', 1, true)
+local markerDeleted = markedLog:find('release\tdelete-asset\t' .. uberConfig.releaseTag .. '\tSHA256SUMS\t--yes', 1, true)
+local payloadStarted = markedLog:find('release\tupload\t' .. uberConfig.releaseTag, 1, true)
 local newMarkerUploaded = markedLog:find('SHA256SUMS\t--clobber', 1, true)
 check(markerDeleted ~= nil and payloadStarted ~= nil and newMarkerUploaded ~= nil
   and (markerDeleted :: number) < (payloadStarted :: number)
@@ -1418,7 +1434,7 @@ initialEnv.FORGE_MOCK_GH_MISSING = '1'
 util.write(mockLog, '')
 local created = publishFixture(initialEnv)
 check(created.success, 'publisher should create a new prerelease when it does not exist')
-check(util.file(mockLog):find('release\tcreate\tdas-uberbranch', 1, true) ~= nil,
+check(util.file(mockLog):find('release\tcreate\t' .. uberConfig.releaseTag, 1, true) ~= nil,
   'new rolling release must be created with the configured tag')
 
 util.write(mockLog, '')
