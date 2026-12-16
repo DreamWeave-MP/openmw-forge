@@ -707,7 +707,7 @@ check(fastRecipe:find('dnf install', 1, true) == nil,
 check(util.file(mockLog):find('FORGE_TOOLCHAIN_ID=' .. pinnedImage, 1, true) ~= nil,
   'dependency worker must receive the exact toolchain digest for cache identity')
 local fallbackBaseEnv = table.clone(mockEnv)
-local pinnedFallbackBase = 'almalinux/9-base@sha256:' .. string.rep('b', 64)
+local pinnedFallbackBase = 'docker.io/almalinux/9-base@sha256:' .. string.rep('b', 64)
 fallbackBaseEnv.FORGE_TOOLCHAIN_BASE_IMAGE = pinnedFallbackBase
 fallbackBaseEnv.FORGE_TOOLCHAIN_ID = 'fallback:' .. string.rep('c', 64) .. ':' .. string.rep('b', 64)
 util.write(mockLog, '')

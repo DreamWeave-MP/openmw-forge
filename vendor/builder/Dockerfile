@@ -1,4 +1,4 @@
-FROM almalinux/9-base:9.5-20250519
+FROM docker.io/almalinux/9-base:9.5-20250519
 # The 9.7 glibc 2.34 backport exports selected GLIBC_2.35 symbols that
 # pre-backport EL9 installations lack. A dated base tag is not enough: DNF
 # repositories float unless all AlmaLinux channels are pinned as well.

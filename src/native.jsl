@@ -42,7 +42,7 @@ local function recipe(): string
     if not pinnedBase:match('^[%w%._/@:%-]+$') or pinnedBase:find('..', 1, true) then
       error('invalid FORGE_TOOLCHAIN_BASE_IMAGE reference')
     end
-    local replaced, count = toolchain:gsub('FROM almalinux/9%-base:9%.5%-20250519', 'FROM ' .. pinnedBase, 1)
+    local replaced, count = toolchain:gsub('FROM docker%.io/almalinux/9%-base:9%.5%-20250519', 'FROM ' .. pinnedBase, 1)
     if count ~= 1 then error('pinned fallback base does not match the embedded builder recipe') end
     toolchain = replaced
   end

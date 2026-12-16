@@ -176,7 +176,7 @@ suite.describe('packaged executable smoke contracts', function()
     -- AlmaLinux 9's vulkan-loader RPM supplies libvulkan.so.1. The -devel package
     -- only adds headers and link stubs; a smoke image must not need it.
     local dockerfile = nativeSmoke.imageDockerfile('almalinux-9', true)
-    test.expect(dockerfile).toBe('FROM almalinux:9\n'
+    test.expect(dockerfile).toBe('FROM docker.io/library/almalinux:9\n'
       .. 'RUN dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
       .. 'libwayland-egl vulkan-loader\n')
     test.expect((string.find(dockerfile, 'vulkan-loader-devel', 1, true))).toBeNil()
@@ -419,7 +419,7 @@ suite.describe('profile and CLI', function()
   end)
 
   suite.it('pins the AlmaLinux 9 ABI contract', function()
-    test.expect(profile.image).toBe('almalinux:9')
+    test.expect(profile.image).toBe('docker.io/library/almalinux:9')
     test.expect(profile.profile).toBe('alma9')
     test.expect(profile.triplet).toBe('x64-linux-dynamic')
   end)
@@ -955,7 +955,7 @@ suite.describe('embedded assets, versions, and archive names', function()
 
   suite.it('pins a pre-backport AlmaLinux sysroot and audits it before provisioning', function()
     local dockerfile = assets['builder/Dockerfile']
-    test.expect(dockerfile).toContain('FROM almalinux/9-base:9.5-20250519')
+    test.expect(dockerfile).toContain('FROM docker.io/almalinux/9-base:9.5-20250519\n')
     for _, repo in { 'BaseOS', 'AppStream', 'CRB' } do
       test.expect(dockerfile).toContain('vault.almalinux.org/9.5/' .. repo .. '/')
     end
