@@ -32,7 +32,7 @@ local function installHostDeps()
   end
 
   util.stream('dnf', {
-    'install', '-y', 'gcc-toolset-13', 'cmake', 'ccache', 'git', 'python3-pip',
+    'install', '-y', 'gcc-toolset-13', 'cmake', 'ccache', 'lld', 'git', 'python3-pip',
     'mesa-libGL-devel', 'mesa-libEGL-devel', 'libxkbcommon-devel',
     'libxkbcommon-x11', 'libxcb', 'xcb-util', 'xcb-util-image',
     'xcb-util-keysyms', 'xcb-util-wm', 'xcb-util-renderutil',
@@ -171,6 +171,7 @@ local function configure(options: Options)
     '-DVCPKG_TARGET_TRIPLET=' .. options.triplet,
     '-DCMAKE_TOOLCHAIN_FILE=' .. installed .. '/scripts/buildsystems/vcpkg.cmake',
     '-DCMAKE_BUILD_TYPE=' .. options.buildType,
+    '-DCMAKE_LINKER_TYPE=' .. string.upper(options.linker),
   }
 
   -- New build trees prefer Ninja; preserve a previously selected generator

@@ -29,7 +29,7 @@ RUN dnf install -y binutils \
 RUN dnf install -y epel-release dnf-plugins-core
 RUN dnf config-manager --set-enabled crb
 # AlmaLinux 9 ships curl-minimal; full curl conflicts with the base RPM.
-RUN dnf install -y git tar gzip p7zip zip unzip curl-minimal gcc-toolset-13 ninja-build ccache \
+RUN dnf install -y git tar gzip p7zip zip unzip curl-minimal gcc-toolset-13 ninja-build ccache lld \
     perl autoconf autoconf-archive automake libtool nasm pkgconfig mesa-libGL-devel \
     mesa-libEGL-devel vulkan-loader-devel libXcursor-devel libX11-devel libXft-devel libXext-devel \
     libxkbcommon-devel libxkbcommon-x11 wayland-devel texinfo gettext-devel \

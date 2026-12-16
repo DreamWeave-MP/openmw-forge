@@ -48,6 +48,7 @@ local function flags(options: Options, inner: boolean): { string }
     '--output-dir', if inner then '/out' else options.output,
     '--triplet', options.triplet, '--qt-version', options.qtVersion,
     '--build-type', options.buildType, '--jobs', tostring(options.jobs),
+    '--linker', options.linker,
   }
 
   for _, toggle in {
@@ -191,6 +192,10 @@ local function build(options: Options): (Plan?, string?)
 
   if options.engine ~= 'podman' and options.engine ~= 'docker' then
     return nil, 'engine must be podman or docker'
+  end
+
+  if options.linker ~= 'lld' and options.linker ~= 'bfd' then
+    return nil, 'linker must be lld or bfd'
   end
 
   if not string.match(options.triplet, '^[%w%-]+$') then
