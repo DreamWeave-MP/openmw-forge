@@ -32,7 +32,7 @@ RUN dnf install -y binutils \
 RUN dnf install -y epel-release dnf-plugins-core
 RUN dnf config-manager --set-enabled crb
 # AlmaLinux 9 ships curl-minimal; full curl conflicts with the base RPM.
-RUN dnf install -y git tar gzip p7zip zip unzip curl-minimal gcc-toolset-13 cmake ninja-build ccache \
+RUN dnf install -y git tar gzip p7zip zip unzip curl-minimal gcc-toolset-13 ninja-build ccache \
     perl autoconf autoconf-archive automake libtool nasm pkgconfig mesa-libGL-devel \
     mesa-libEGL-devel vulkan-loader-devel libXcursor-devel libX11-devel libXft-devel libXext-devel \
     libxkbcommon-devel libxkbcommon-x11 wayland-devel texinfo gettext-devel \
@@ -48,6 +48,15 @@ RUN rpm -q glibc glibc-common \
          exit 1; \
        fi \
     && rm /tmp/forge-glibc-exports.txt
+# OpenMW requires CMake 3.28 and AlmaLinux 9.5 ships 3.26. Kitware's portable
+# release is checked against its published SHA-256 and lands in /usr/local,
+# ahead of /usr/bin. vcpkg still downloads the CMake it pins for itself.
+RUN curl --fail --location --retry 3 -o /tmp/cmake-3.31.12.tar.gz \
+      https://github.com/Kitware/CMake/releases/download/v3.31.12/cmake-3.31.12-linux-x86_64.tar.gz \
+    && echo '0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  /tmp/cmake-3.31.12.tar.gz' | sha256sum --check - \
+    && tar xzf /tmp/cmake-3.31.12.tar.gz -C /usr/local --strip-components=1 \
+    && rm /tmp/cmake-3.31.12.tar.gz \
+    && cmake --version | grep -Fx 'cmake version 3.31.12'
 # vcpkg requires Autoconf 2.72. Build it ONCE in the cached image rather than
 # recompiling it in each disposable dependency worker. Verify before extraction.
 RUN curl --fail --location --retry 3 -o /tmp/autoconf-2.72.tar.gz \

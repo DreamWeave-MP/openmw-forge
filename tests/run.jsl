@@ -961,6 +961,10 @@ suite.describe('embedded assets, versions, and archive names', function()
     end
     test.expect(dockerfile).toContain('vault.almalinux.org/9.5/extras/')
     test.expect(dockerfile).toContain('gcc-toolset-13')
+    -- Upstream OpenMW needs CMake 3.28; the EL9 RPM is 3.26, so the image pins Kitware's.
+    test.expect(dockerfile).toContain('cmake-3.31.12-linux-x86_64.tar.gz')
+    test.expect(dockerfile).toContain('0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  /tmp/cmake-3.31.12.tar.gz')
+    test.expect((string.find(dockerfile, ' cmake ninja-build', 1, true))).toBeNil()
     test.expect(dockerfile).toContain('vulkan-loader-devel')
     test.expect(dockerfile).toContain('rpm -q glibc glibc-common')
     test.expect(dockerfile).toContain('nm -D --defined-only')
