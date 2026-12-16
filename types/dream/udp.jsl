@@ -8,6 +8,6 @@ local module: {
     -- A transport client; needs the network.transport capability at call time.
     client: (options: { schema: dream_udp_Schema, bind: string? }) -> dream_udp_Client,
     -- A transport server; needs network.transport. Its private key stays native; use connectToken() to mint client tokens.
-    server: (options: { schema: dream_udp_Schema, address: string, protocolId: integer, maxClients: number? }) -> dream_udp_Server,
+    server: (options: { schema: dream_udp_Schema, address: string, bind: string?, protocolId: Bits64, maxClients: number? }) -> dream_udp_Server,
 } = (nil :: any)
 return module

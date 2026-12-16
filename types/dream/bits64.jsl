@@ -1,0 +1,21 @@
+--!strict
+-- l3i stub for @dream/bits64 (provided by dream.bits64); the runtime module has this shape.
+local module: {
+    -- A whole number in [0, 2^64) as its 64 bits; a fraction or a negative number is an error.
+    fromNumber: (n: number) -> Bits64,
+    -- The value as a number; an error above 2^53, where a number is no longer exact.
+    toNumber: (value: Bits64) -> number,
+    -- The value whose high and low 32 bits are hi and lo.
+    fromParts: (hi: number, lo: number) -> Bits64,
+    -- The high and low 32 bits.
+    parts: (value: Bits64) -> (number, number),
+    -- Sixteen lowercase hex digits.
+    hex: (value: Bits64) -> string,
+    -- One to sixteen hex digits, with or without 0x.
+    fromHex: (text: string) -> Bits64,
+    -- Eight bytes at offset, little-endian unless order is 'big'.
+    read: (buffer: buffer, offset: number, order: ("little" | "big")?) -> Bits64,
+    -- Writes the eight bytes at offset, little-endian unless order is 'big'.
+    write: (buffer: buffer, offset: number, value: Bits64, order: ("little" | "big")?) -> (),
+} = (nil :: any)
+return module
