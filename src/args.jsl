@@ -7,6 +7,7 @@ export type Options = {
   root: string,
   mode: string,
   engine: string,
+  linker: string, -- lld or bfd, passed to CMake as CMAKE_LINKER_TYPE
   source: string,
   repo: string,
   ref: string,
@@ -53,6 +54,7 @@ local Commands: { [string]: boolean } = {
 local Switches: { [string]: string } = {
   ['--mode'] = 'mode',
   ['--engine'] = 'engine',
+  ['--linker'] = 'linker',
   ['--source'] = 'source',
   ['--repo'] = 'repo',
   ['--ref'] = 'ref',
@@ -93,6 +95,7 @@ local function defaults(root: string): Options
     root = root,
     mode = 'container',
     engine = 'podman',
+    linker = config.linker,
     source = '',
     repo = '',
     ref = 'HEAD',
@@ -220,6 +223,7 @@ local function parse(argv: { string }, root: string): (Options?, string?)
 
       if field == 'mode' then options.mode = value
       elseif field == 'engine' then options.engine = value
+      elseif field == 'linker' then options.linker = value
       elseif field == 'source' then options.source = value
       elseif field == 'repo' then options.repo = value
       elseif field == 'ref' then options.ref = value

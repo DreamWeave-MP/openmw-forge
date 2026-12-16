@@ -21,6 +21,9 @@ local function setTools(options: Options): { [string]: string }
     CCACHE_DIR = process.env('CCACHE_DIR') or (if options.mode == 'local' then options.root .. '/work/cache/ccache' else '/forge/work/ccache'),
     CCACHE_MAXSIZE = process.env('CCACHE_MAXSIZE') or '2G',
     CCACHE_COMPRESS = 'true',
+    -- Lets ccache cache compiles that use GCC precompiled headers. Costs only __DATE__ and
+    -- __TIME__ (the launcher's build date), which keep the value of the first identical compile.
+    CCACHE_SLOPPINESS = 'pch_defines,time_macros',
   }
 end
 
@@ -32,7 +35,7 @@ local function installHostDeps()
   end
 
   util.stream('dnf', {
-    'install', '-y', 'gcc-toolset-13', 'cmake', 'ccache', 'git', 'python3-pip',
+    'install', '-y', 'gcc-toolset-13', 'cmake', 'ccache', 'lld', 'git', 'python3-pip',
     'mesa-libGL-devel', 'mesa-libEGL-devel', 'libxkbcommon-devel',
     'libxkbcommon-x11', 'libxcb', 'xcb-util', 'xcb-util-image',
     'xcb-util-keysyms', 'xcb-util-wm', 'xcb-util-renderutil',
@@ -171,6 +174,7 @@ local function configure(options: Options)
     '-DVCPKG_TARGET_TRIPLET=' .. options.triplet,
     '-DCMAKE_TOOLCHAIN_FILE=' .. installed .. '/scripts/buildsystems/vcpkg.cmake',
     '-DCMAKE_BUILD_TYPE=' .. options.buildType,
+    '-DCMAKE_LINKER_TYPE=' .. string.upper(options.linker),
   }
 
   -- New build trees prefer Ninja; preserve a previously selected generator

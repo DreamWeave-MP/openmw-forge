@@ -716,8 +716,20 @@ suite.describe('path and configuration safety', function()
     fails({ 'deps', '--mode', 'distrobox' }, 'mode must be')
     fails({ 'deps', '--mode', 'vm' }, 'mode must be')
     fails({ 'deps', '--engine', 'zsh' }, 'engine must be')
+    fails({ 'build', '--source', Source, '--linker', 'gold' }, 'linker must be lld or bfd')
+    fails({ 'build', '--source', Source, '--linker', 'mold' }, 'linker must be lld or bfd')
     fails({ 'build', '--source', Source, '--build-type', 'Chaos' }, 'invalid CMake')
     fails({ 'deps', '--triplet', 'x64;whoami' }, 'invalid triplet')
+  end)
+
+  suite.it('links with lld by default and carries the chosen linker into the build container', function()
+    test.expect(parsed({ 'build', '--source', Source }).linker).toBe('lld')
+    local defaultRun = plan({ 'build', '--source', Source }).steps
+    local fallback = plan({ 'build', '--source', Source, '--linker', 'bfd' }).steps
+    local defaultArgs = defaultRun[#defaultRun].args
+    local fallbackArgs = fallback[#fallback].args
+    test.expect(defaultArgs[(table.find(defaultArgs, '--linker') or 0) + 1]).toBe('lld')
+    test.expect(fallbackArgs[(table.find(fallbackArgs, '--linker') or 0) + 1]).toBe('bfd')
   end)
 
   suite.it('rejects missing required source or tarballs', function()
