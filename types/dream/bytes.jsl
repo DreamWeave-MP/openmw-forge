@@ -40,14 +40,18 @@ local module: {
     readCString: (source: buffer | string, offset: number, fieldLength: number?) -> (string, number),
     -- The text and a NUL, padded with NUL to fieldLength when given; returns the offset after the field.
     writeCString: (target: buffer, offset: number, text: string, fieldLength: number?) -> number,
-    -- Unsigned LEB128: the value and the offset after it.
-    readVarint: (source: buffer | string, offset: number) -> (integer, number),
-    -- Signed LEB128: the value and the offset after it.
-    readSignedVarint: (source: buffer | string, offset: number) -> (integer, number),
-    -- Unsigned LEB128 of the value's 64 bits; returns the offset after it.
-    writeVarint: (target: buffer, offset: number, value: integer | number) -> number,
+    -- Unsigned LEB128: the value and the offset after it; an error above 2^53 (readVarint64 reads every value).
+    readVarint: (source: buffer | string, offset: number) -> (number, number),
+    -- Unsigned LEB128, all 64 bits as a Bits64, and the offset after it.
+    readVarint64: (source: buffer | string, offset: number) -> (Bits64, number),
+    -- Signed LEB128: the value and the offset after it; an error beyond 2^53 either way.
+    readSignedVarint: (source: buffer | string, offset: number) -> (number, number),
+    -- Unsigned LEB128 of a whole number (a negative one as its 64-bit two's complement); returns the offset after it.
+    writeVarint: (target: buffer, offset: number, value: number) -> number,
+    -- Unsigned LEB128 of all 64 bits; returns the offset after it.
+    writeVarint64: (target: buffer, offset: number, value: Bits64) -> number,
     -- Signed LEB128; returns the offset after it.
-    writeSignedVarint: (target: buffer, offset: number, value: integer | number) -> number,
+    writeSignedVarint: (target: buffer, offset: number, value: number) -> number,
     readu16be: (source: buffer | string, offset: number) -> number,
     readi16be: (source: buffer | string, offset: number) -> number,
     readu24: (source: buffer | string, offset: number) -> number,
@@ -58,7 +62,7 @@ local module: {
     readi32be: (source: buffer | string, offset: number) -> number,
     readf32be: (source: buffer | string, offset: number) -> number,
     readf64be: (source: buffer | string, offset: number) -> number,
-    readi64be: (source: buffer | string, offset: number) -> integer,
+    readi64be: (source: buffer | string, offset: number) -> Bits64,
     readf16: (source: buffer | string, offset: number) -> number,
     readf16be: (source: buffer | string, offset: number) -> number,
     writeu16be: (target: buffer, offset: number, value: number) -> (),
@@ -71,13 +75,15 @@ local module: {
     writei32be: (target: buffer, offset: number, value: number) -> (),
     writef32be: (target: buffer, offset: number, value: number) -> (),
     writef64be: (target: buffer, offset: number, value: number) -> (),
-    writei64be: (target: buffer, offset: number, value: integer) -> (),
+    writei64be: (target: buffer, offset: number, value: Bits64) -> (),
     writef16: (target: buffer, offset: number, value: number) -> (),
     writef16be: (target: buffer, offset: number, value: number) -> (),
     -- DEFLATE decoding: format zlib (default), raw or gzip; maxSize caps the output.
     inflate: (source: buffer | string, options: dream_bytes_DecompressOptions?) -> buffer,
     -- DEFLATE encoding: format zlib (default), raw or gzip; level 0 to 10, default 6.
     deflate: (source: buffer | string, options: { format: string?, level: number? }?) -> buffer,
+    -- deflate written in pieces: write returns what is ready, finish ends the one stream, close abandons it. A runtime holds at most a host-set number of live deflaters (32 unless the host says otherwise).
+    deflater: (options: { format: string?, level: number? }?) -> dream_bytes_Deflater,
     -- An LZ4 block; the format does not record its size, so the caller supplies it, capped by maxSize.
     lz4Decompress: (source: buffer | string, decompressedSize: number, options: dream_bytes_DecompressLimit?) -> buffer,
     -- An LZ4 block, without a size prefix.
@@ -95,11 +101,11 @@ local module: {
     crc32: (data: buffer | string, seed: number?) -> number,
     adler32: (data: buffer | string) -> number,
     fnv1a32: (data: buffer | string) -> number,
-    fnv1a64: (data: buffer | string) -> integer,
+    fnv1a64: (data: buffer | string) -> Bits64,
     xxh32: (data: buffer | string, seed: number?) -> number,
-    xxh64: (data: buffer | string, seed: integer?) -> integer,
+    xxh64: (data: buffer | string, seed: Bits64?) -> Bits64,
     -- xxHash3, 64 bits.
-    xxh3: (data: buffer | string) -> integer,
+    xxh3: (data: buffer | string) -> Bits64,
     md5: (data: buffer | string) -> string,
     sha1: (data: buffer | string) -> string,
     sha256: (data: buffer | string) -> string,

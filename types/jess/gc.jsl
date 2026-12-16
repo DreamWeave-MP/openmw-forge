@@ -1,0 +1,3 @@
+--!strict
+-- jess's stub for @jess/gc: the runtime module is `jess.gc`.
+return jess.gc

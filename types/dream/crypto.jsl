@@ -1,0 +1,33 @@
+--!strict
+-- l3i stub for @dream/crypto (provided by dream.crypto); the runtime module has this shape.
+local module: {
+    -- A new random key.
+    generateKey: (algorithm: dream_crypto_Cipher) -> dream_crypto_Key,
+    -- The key whose 32 bytes are secret. They must be random or derived (hkdf), never a password. Luau cannot wipe a string a script read them from.
+    importKey: (algorithm: dream_crypto_Cipher, secret: buffer | string) -> dream_crypto_Key,
+    -- A new random key pair. An RSA one takes up to a few seconds to find, signs with PSS and SHA-384, and reports rsa-pss-sha384.
+    generateSigningKey: (algorithm: "ml-dsa-87" | "ecdsa-p384" | "rsa-3072" | "rsa-4096") -> dream_crypto_SigningKey,
+    -- An unencrypted private key in PEM or DER: PKCS#8, or SEC1 for ecdsa-p384, or PKCS#1 for rsa-pss-sha384, whose keys have 3072 bits or more.
+    importSigningKey: (algorithm: dream_crypto_SigningAlgorithm, privateKey: buffer | string) -> dream_crypto_SigningKey,
+    -- A public key: SubjectPublicKeyInfo in PEM or DER, or the algorithm's raw bytes. RSA keys have 2048 bits or more.
+    importVerifyingKey: (algorithm: dream_crypto_VerifyingAlgorithm, publicKey: buffer | string) -> dream_crypto_VerifyingKey,
+    -- The key HKDF derives from secret for one purpose, which info names: the same secret gives an unrelated key for every info. secret must be hard to guess already; a password is not. It is plain RFC 5869, so the algorithm is not part of it: name that in info too when one secret makes keys for both ciphers. hash is sha384 unless given.
+    hkdf: (secret: buffer | string, options: dream_crypto_HkdfOptions) -> dream_crypto_Key,
+    -- A string to store in place of password: its Argon2id hash with a random salt and the cost, which verifyPassword reads. 64 MiB, 3 passes and 4 lanes unless given. Slow on purpose, and blocks the thread.
+    hashPassword: (password: buffer | string, options: dream_crypto_PasswordOptions?) -> string,
+    -- Whether hash, from hashPassword or another Argon2id implementation, is password's. Raises when it is not such a hash, or costs more than the host allows.
+    verifyPassword: (password: buffer | string, hash: string) -> boolean,
+    -- Whether hash costs less to guess than one hashPassword would make now with options: less memory or fewer passes, or a shorter salt or hash. After verifyPassword says true, hash the password again and store that.
+    needsRehash: (hash: string, options: dream_crypto_PasswordOptions?) -> boolean,
+    -- The key Argon2id derives from password, for a password-protected file. Store salt, at least 16 random bytes made for that file, and the options next to it: the same three give the same key. What it seals opens under no other password. It has no export and no given nonces.
+    passwordKey: (password: buffer | string, salt: buffer | string, options: dream_crypto_PasswordKeyOptions) -> dream_crypto_Key,
+    -- A new random key pair, ML-KEM-1024 and P-384 together: what it agrees stays secret while either holds.
+    generateAgreementKey: (algorithm: "mlkem1024-p384") -> dream_crypto_AgreementKey,
+    -- The private key exportSecret gave.
+    importAgreementKey: (algorithm: "mlkem1024-p384", secret: buffer | string) -> dream_crypto_AgreementKey,
+    -- The peer's public key. Nothing here says whose it is: check a signature over it, or agree with whoever is in the middle.
+    importAgreementPublicKey: (algorithm: "mlkem1024-p384", publicKey: buffer | string) -> dream_crypto_AgreementPublicKey,
+    -- A message to send to the holder of publicKey, and the secret they get from it. Call it once for every conversation.
+    encapsulate: (publicKey: dream_crypto_AgreementPublicKey) -> (buffer, dream_crypto_SharedSecret),
+} = (nil :: any)
+return module

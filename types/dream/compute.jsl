@@ -1,0 +1,43 @@
+--!strict
+-- l3i stub for @dream/compute (provided by dream.compute); the runtime module has this shape.
+local module: {
+    -- Input number slot, counted from 0, with this shape.
+    slot: (slot: number, rows: number, cols: number) -> dream_compute_Expression,
+    -- A constant that broadcasts to any shape.
+    constant: (value: number) -> dream_compute_Expression,
+    -- One program giving each expression's value, in order, with what they share computed once. Strict, as an expression's own compile is.
+    compile: (...dream_compute_Expression) -> dream_compute_Program,
+    -- compile, with fused multiply-adds where the host has them.
+    compileFast: (...dream_compute_Expression) -> dream_compute_Program,
+    -- A tensor holding a copy of a buffer's little-endian f32 elements in row-major order, charged until collected.
+    f32: (bytes: buffer, rows: number, cols: number) -> dream_compute_Tensor,
+    -- The forward transform of each row of n samples (all of them if n is left out), n a power of two from 2 to 2^20, as n/2 + 1 complex bins a row, real and imaginary parts interleaved as f32. Unnormalized, with e^(-2πi·k·t/n), and the same bits on every machine. Raises, having written nothing, unless the sizes agree.
+    rfft: (out: buffer, samples: buffer, n: number?) -> (),
+    -- The magnitude of each complex bin of a spectrum, real and imaginary parts interleaved, as f32: sqrt(re² + im²) worked in f64 and rounded once.
+    magnitudes: (out: buffer, spectrum: buffer) -> (),
+    -- A checkpoint of the tensors under their names, as a new buffer, and its SHA-256 as 64 hexadecimal digits. The same names, shapes and elements are the same bytes and the same hash, in whatever order the table gives them.
+    save: (tensors: { [string]: dream_compute_Tensor }) -> (buffer, string),
+    -- The tensors of a checkpoint by name, each a copy charged until collected, and the checkpoint's hash. Raises, having made nothing, unless every byte is what its hash says and the layout holds.
+    load: (bytes: buffer) -> ({ [string]: dream_compute_Tensor }, string),
+    -- The exact sum of the products of two buffers of signed bytes of one length.
+    dotInt8: (left: buffer, right: buffer) -> number,
+    -- The exact sum of the products of signed four-bit weights, two to a byte with the low half first, and a buffer of signed bytes. A byte of weights for every two of input.
+    dotInt4: (packed: buffer, input: buffer) -> number,
+    -- A matrix of signed bytes, a row after a row, times a vector of signed bytes, into a buffer of f32. Each row's exact sum is multiplied by that row's scale, from a buffer of f64, times inputScale, and rounded once. Raises, having written nothing, unless the sizes agree and every scale is positive and finite.
+    matvecInt8: (out: buffer, weights: buffer, input: buffer, scales: buffer, inputScale: number) -> (),
+    -- As matvecInt8 for weights of four bits, two to a byte with the low half first and each row beginning a byte, with one scale for every groupRows rows, the last group as short as the rows leave it.
+    matvecInt4: (out: buffer, weights: buffer, input: buffer, scales: buffer, groupRows: number, inputScale: number) -> (),
+    -- A copy of rows of cols signed bytes, with a scale for each row from a buffer of f64, ready for products with many vectors, charged until collected. At most 65,536 columns. Raises unless the sizes agree and every scale is positive and finite.
+    prepareInt8: (weights: buffer, cols: number, scales: buffer) -> dream_compute_IntegerMatrix,
+    -- As prepareInt8 for weights of four bits, laid out and grouped as matvecInt4 takes them.
+    prepareInt4: (weights: buffer, cols: number, scales: buffer, groupRows: number) -> dream_compute_IntegerMatrix,
+    -- Fills a buffer of little-endian f32 with values spread evenly from least, 0 unless given, up to most, 1 unless given, and gives the counter the next fill may begin at. The values are a function of the seed and the counter alone, the same on every machine: Philox4x32-10, a block of four elements to each counter.
+    uniform: (out: buffer, seed: number, counter: number, least: number?, most: number?) -> number,
+    -- Fills a buffer of little-endian f32 with values from the normal distribution of this mean, 0 unless given, and standard deviation, 1 unless given, and gives the counter the next fill may begin at. A function of the seed and the counter alone, the same on every machine, and unrelated to the uniform fill of the same two.
+    normal: (out: buffer, seed: number, counter: number, mean: number?, deviation: number?) -> number,
+    -- Native bytes live in this domain right now.
+    used: () -> number,
+    -- The native bytes this domain may hold.
+    limit: () -> number,
+} = (nil :: any)
+return module
