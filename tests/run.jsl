@@ -707,6 +707,9 @@ suite.describe('path and configuration safety', function()
   suite.it('rejects source and outputs crossing', function()
     fails({ 'build', '--source', Source, '--build-dir', Source .. '/out' }, 'must be disjoint')
     fails({ 'build', '--source', Source, '--output-dir', '/tmp' }, 'must be disjoint')
+    -- A default writable path under the working directory is named with its flag.
+    fails({ 'build', '--source', Root, '--build-dir', '/elsewhere/build', '--deps-prefix', '/elsewhere/deps',
+      '--output-dir', '/elsewhere/out' }, '--deps-output ' .. Root .. '/artifacts/deps overlaps source ' .. Root)
   end)
 
   suite.it('rejects unsupported modes, engines, types, and triplets', function()
