@@ -176,7 +176,7 @@ suite.describe('packaged executable smoke contracts', function()
     -- AlmaLinux 9's vulkan-loader RPM supplies libvulkan.so.1. The -devel package
     -- only adds headers and link stubs; a smoke image must not need it.
     local dockerfile = nativeSmoke.imageDockerfile('almalinux-9', true)
-    test.expect(dockerfile).toBe('FROM almalinux:9\n'
+    test.expect(dockerfile).toBe('FROM docker.io/library/almalinux:9\n'
       .. 'RUN dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
       .. 'libwayland-egl vulkan-loader\n')
     test.expect((string.find(dockerfile, 'vulkan-loader-devel', 1, true))).toBeNil()
@@ -419,7 +419,7 @@ suite.describe('profile and CLI', function()
   end)
 
   suite.it('pins the AlmaLinux 9 ABI contract', function()
-    test.expect(profile.image).toBe('almalinux:9')
+    test.expect(profile.image).toBe('docker.io/library/almalinux:9')
     test.expect(profile.profile).toBe('alma9')
     test.expect(profile.triplet).toBe('x64-linux-dynamic')
   end)
@@ -707,6 +707,9 @@ suite.describe('path and configuration safety', function()
   suite.it('rejects source and outputs crossing', function()
     fails({ 'build', '--source', Source, '--build-dir', Source .. '/out' }, 'must be disjoint')
     fails({ 'build', '--source', Source, '--output-dir', '/tmp' }, 'must be disjoint')
+    -- A default writable path under the working directory is named with its flag.
+    fails({ 'build', '--source', Root, '--build-dir', '/elsewhere/build', '--deps-prefix', '/elsewhere/deps',
+      '--output-dir', '/elsewhere/out' }, '--deps-output ' .. Root .. '/artifacts/deps overlaps source ' .. Root)
   end)
 
   suite.it('rejects unsupported modes, engines, types, and triplets', function()
@@ -955,12 +958,16 @@ suite.describe('embedded assets, versions, and archive names', function()
 
   suite.it('pins a pre-backport AlmaLinux sysroot and audits it before provisioning', function()
     local dockerfile = assets['builder/Dockerfile']
-    test.expect(dockerfile).toContain('FROM almalinux/9-base:9.5-20250519')
+    test.expect(dockerfile).toContain('FROM docker.io/almalinux/9-base:9.5-20250519\n')
     for _, repo in { 'BaseOS', 'AppStream', 'CRB' } do
       test.expect(dockerfile).toContain('vault.almalinux.org/9.5/' .. repo .. '/')
     end
     test.expect(dockerfile).toContain('vault.almalinux.org/9.5/extras/')
     test.expect(dockerfile).toContain('gcc-toolset-13')
+    -- Upstream OpenMW needs CMake 3.28; the EL9 RPM is 3.26, so the image pins Kitware's.
+    test.expect(dockerfile).toContain('cmake-3.31.12-linux-x86_64.tar.gz')
+    test.expect(dockerfile).toContain('0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  /tmp/cmake-3.31.12.tar.gz')
+    test.expect((string.find(dockerfile, ' cmake ninja-build', 1, true))).toBeNil()
     test.expect(dockerfile).toContain('vulkan-loader-devel')
     test.expect(dockerfile).toContain('rpm -q glibc glibc-common')
     test.expect(dockerfile).toContain('nm -D --defined-only')

@@ -199,7 +199,7 @@ cat > "$scratch/bin/docker" <<'MOCK'
 printf '%s\n' "$*" >> "$MOCK_DOCKER_LOG"
 if [[ "$1 $2 $3" == 'manifest inspect --verbose' ]]; then
   if [[ "${MOCK_IMAGE_MISSING:-false}" == true && "$4" == ghcr.io/* ]]; then exit 1; fi
-elif [[ "$1" == pull && ( "$2" == ghcr.io/*@sha256:* || "$2" == almalinux/9-base@sha256:* ) ]]; then exit 0
+elif [[ "$1" == pull && ( "$2" == ghcr.io/*@sha256:* || "$2" == docker.io/almalinux/9-base@sha256:* ) ]]; then exit 0
 else echo 'unexpected Docker command during toolchain resolution' >&2; exit 9; fi
 if [[ "$1" == pull ]]; then exit 0; fi
 case "${MOCK_MANIFEST_SHAPE:-descriptor}" in
@@ -249,7 +249,7 @@ fallback_preflight_id=$(sed -n 's/^toolchain_id=//p' "$GITHUB_OUTPUT")
 (cd "$root" && jess run --trusted --package . tools/toolchain_image.jsl >/dev/null)
 fallback_actual_id=$(sed -n 's/^toolchain_id=//p' "$GITHUB_OUTPUT")
 [[ "$fallback_actual_id" == "$fallback_preflight_id" ]] || exit 1
-grep -q '^FORGE_TOOLCHAIN_BASE_IMAGE=almalinux/9-base@sha256:' "$GITHUB_ENV" || exit 1
+grep -q '^FORGE_TOOLCHAIN_BASE_IMAGE=docker.io/almalinux/9-base@sha256:' "$GITHUB_ENV" || exit 1
 unset MOCK_IMAGE_MISSING MOCK_MANIFEST_SHAPE
 
 # Clockwork uses the same workflow fingerprint and checksum contract as upstream.

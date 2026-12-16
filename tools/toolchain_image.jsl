@@ -139,7 +139,7 @@ else
 end
 
 if pinned == '' then
-  local base = 'almalinux/9-base:9.5-20250519'
+  local base = 'docker.io/almalinux/9-base:9.5-20250519'
   local digest = manifestDigest(base)
   if digest == '' then error('cannot resolve immutable AlmaLinux 9 builder base for ' .. runnerArch) end
   local baseName = base:gsub(':[^:]+$', '')

@@ -293,10 +293,18 @@ local function build(options: Options): (Plan?, string?)
   end
 
   if needsSource then
-    for _, dest in { options.build, options.deps, options.output, options.depsOutput } do
-      if under(dest, options.source) or under(options.source, dest) then
-        return nil, 'source and writable paths must be disjoint'
-      end
+    -- Name the flag: a default (under the current directory) can overlap a source the caller never set it near.
+    local writable = {
+      { flag = '--build-dir', path = options.build },
+      { flag = '--deps-prefix', path = options.deps },
+      { flag = '--output-dir', path = options.output },
+      { flag = '--deps-output', path = options.depsOutput },
+    }
+    local overlap = [for entry in writable if under(entry.path, options.source) or under(options.source, entry.path) => entry]
+    if #overlap > 0 then
+      local {flag, path} = overlap[1]
+      return nil, `source and writable paths must be disjoint: {flag} {path} overlaps source {options.source}; `
+        .. `set {flag} outside it or run openmw-forge from another directory`
     end
   end
 
