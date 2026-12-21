@@ -37,7 +37,9 @@ SDL2 builds X11 Xcursor support only when `libXcursor-devel` is installed while 
 compiles, and without it X11 and XWayland get one-bit cursors. Forge refuses an SDK whose
 `include/SDL2/SDL_config.h` lacks `SDL_VIDEO_DRIVER_X11_XCURSOR`, both when it
 exports one and before it configures OpenMW against one. To check a shipped build:
-`strings lib/libSDL2-2.0.so.0 | grep libXcursor` prints `libXcursor.so.1`.
+`strings lib/libSDL2-2.0.so.0 | grep libXcursor` prints `libXcursor.so.1`. It requires
+XInput2 and XFixes from `libXi-devel` as well, so that relative mouse mode reads raw motion
+instead of warping the pointer.
 vcpkg's binary cache doesn't notice a change to the builder's `-devel` packages,
 so such a change also gets a new cache namespace in `src/native_deps.jsl`.
 

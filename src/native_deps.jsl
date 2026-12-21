@@ -24,7 +24,7 @@ local function installDependencies()
     'install', '-y', 'git', 'tar', 'p7zip', 'zip', 'unzip', 'curl-minimal', 'gcc-toolset-13',
     'cmake', 'ninja-build', 'perl', 'autoconf', 'autoconf-archive', 'automake',
     'libtool', 'nasm', 'pkgconfig', 'mesa-libGL-devel', 'mesa-libEGL-devel',
-    'libXcursor-devel', 'libX11-devel', 'libXft-devel', 'libXext-devel',
+    'libXcursor-devel', 'libXi-devel', 'libX11-devel', 'libXft-devel', 'libXext-devel',
     'libxkbcommon-devel', 'wayland-devel', 'texinfo', 'gettext-devel',
     'kernel-headers', 'python3', 'make', 'binutils', 'patch',
   })
@@ -134,8 +134,9 @@ local function runUnlocked(options: Options)
   -- The host-mounted parent persists, but the ABI baseline has a dedicated
   -- vcpkg binary-cache namespace for local and container executions. vcpkg's ABI
   -- hash ignores system -devel packages, so changing which ones a port can find
-  -- needs a new namespace too: v2 rebuilt SDL2 once libXcursor-devel was present.
-  local binaryCache = options.root .. '/work/vcpkg-binaries/alma9-5-glibc234-v2'
+  -- needs a new namespace too: v2 rebuilt SDL2 once libXcursor-devel was present,
+  -- v3 once libXi-devel was.
+  local binaryCache = options.root .. '/work/vcpkg-binaries/alma9-5-glibc234-v3'
   util.mkdir(binaryCache)
   env.VCPKG_DEFAULT_BINARY_CACHE = binaryCache
   local install = installedRoot(vcpkg)

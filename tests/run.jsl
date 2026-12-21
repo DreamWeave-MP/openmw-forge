@@ -937,9 +937,11 @@ suite.describe('embedded assets, versions, and archive names', function()
     test.expect(assets['openmw/templates/runtime_wrapper.sh.in']).toContain('LD_LIBRARY_PATH')
   end)
 
-  suite.it('refuses an SDK whose SDL2 was built without Xcursor', function()
+  suite.it('refuses an SDK whose SDL2 was built without Xcursor or XInput2', function()
+    local extensions = '#define SDL_VIDEO_DRIVER_X11_XINPUT2 1\n#define SDL_VIDEO_DRIVER_X11_XFIXES 1\n'
     local complete = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
       .. '#define SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR "libXcursor.so.1"\n#define SDL_VIDEO_DRIVER_X11_XCURSOR 1\n'
+      .. extensions
     local ok, reason = nativeFeatureGate.sdlConfig(complete)
     test.expect(ok).toBeTruthy()
     test.expect(reason).toBeNil()
@@ -947,16 +949,24 @@ suite.describe('embedded assets, versions, and archive names', function()
     -- The lines the April 2026 SDK's SDL_config.h holds, whose cursors were one bit deep.
     local withoutXcursor = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
       .. '/* #undef SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR */\n/* #undef SDL_VIDEO_DRIVER_X11_XCURSOR */\n'
+      .. extensions
     local missing, why = nativeFeatureGate.sdlConfig(withoutXcursor)
     test.expect(missing).toBeFalsy()
     test.expect(why).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11_XCURSOR')
 
     -- The library name it would load is no proof that the support was compiled in.
     local nameOnly = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
-      .. '#define SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR "libXcursor.so.1"\n'
+      .. '#define SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR "libXcursor.so.1"\n' .. extensions
     test.expect((nativeFeatureGate.sdlConfig(nameOnly))).toBeFalsy()
+
+    -- What builders without libXi-devel produce, upstream's 0.52.0 release among them.
+    local withoutXinput = complete:gsub('#define SDL_VIDEO_DRIVER_X11_XINPUT2 1\n', '')
+      :gsub('#define SDL_VIDEO_DRIVER_X11_XFIXES 1\n', '')
+    local _, unwarped = nativeFeatureGate.sdlConfig(withoutXinput)
+    test.expect(unwarped).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11_XINPUT2, SDL_VIDEO_DRIVER_X11_XFIXES')
     local _, empty = nativeFeatureGate.sdlConfig('')
-    test.expect(empty).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11, SDL_VIDEO_DRIVER_X11_XCURSOR, SDL_VIDEO_DRIVER_WAYLAND')
+    test.expect(empty).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11, SDL_VIDEO_DRIVER_X11_XCURSOR, '
+      .. 'SDL_VIDEO_DRIVER_X11_XINPUT2, SDL_VIDEO_DRIVER_X11_XFIXES, SDL_VIDEO_DRIVER_WAYLAND')
   end)
 
   suite.it('pins a content-addressed dependency SDK protocol', function()
@@ -1004,6 +1014,7 @@ suite.describe('embedded assets, versions, and archive names', function()
     test.expect((string.find(dockerfile, ' cmake ninja-build', 1, true))).toBeNil()
     test.expect(dockerfile).toContain('vulkan-loader-devel')
     test.expect(dockerfile).toContain('libXcursor-devel')
+    test.expect(dockerfile).toContain('libXi-devel')
     test.expect(dockerfile).toContain('rpm -q glibc glibc-common')
     test.expect(dockerfile).toContain('nm -D --defined-only')
     test.expect(dockerfile).toContain('__memcmpeq|_dl_find_object|epoll_pwait2')

@@ -107,9 +107,14 @@ end
 
 -- SDL2 picks its optional X11 extensions from the headers present when it is compiled and
 -- leaves out any it can't find, without failing. Without Xcursor its X11 cursors are cut to one
--- bit, which XWayland users see too, since SDL2 prefers X11. vcpkg's binary cache keys on the
--- port, not on the system -devel packages, so check the SDK's own SDL_config.h.
-local SdlRequiredDefines = { 'SDL_VIDEO_DRIVER_X11', 'SDL_VIDEO_DRIVER_X11_XCURSOR', 'SDL_VIDEO_DRIVER_WAYLAND' }
+-- bit, which XWayland users see too, since SDL2 prefers X11. Without XInput2 (and XFixes, which
+-- SDL2 builds only beside it) relative mouse mode is faked by warping the pointer, so mouse-look
+-- gets the desktop's acceleration. vcpkg's binary cache keys on the port, not on the system
+-- -devel packages, so check the SDK's own SDL_config.h.
+local SdlRequiredDefines = {
+  'SDL_VIDEO_DRIVER_X11', 'SDL_VIDEO_DRIVER_X11_XCURSOR', 'SDL_VIDEO_DRIVER_X11_XINPUT2',
+  'SDL_VIDEO_DRIVER_X11_XFIXES', 'SDL_VIDEO_DRIVER_WAYLAND',
+}
 
 local function sdlConfig(content: string): (boolean, string?)
   local defined: { [string]: boolean } = {}
