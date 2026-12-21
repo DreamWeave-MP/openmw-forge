@@ -95,6 +95,8 @@ check(workflow:find("forge-vcpkg-alma9-${{ runner.arch }}-${{ hashFiles('vendor/
   and workflow:find("forge-vcpkg-alma9-${{ runner.arch }}-${{ hashFiles('vendor/deps/**', 'src/config.jsl') }}-", 1, true) ~= nil
   and workflow:find('snapshots from a compatible previous image', 1, true) ~= nil,
   'vcpkg binary cache must restore cross-image snapshots while keeping writes image-scoped and ABI-validated by vcpkg')
+check(workflow:find('            forge-vcpkg-alma9-${{ runner.arch }}-\n      - name: Restore versioned Qt installation', 1, true) ~= nil,
+  'vcpkg binary cache must fall back to any snapshot when both the dependencies and the image changed')
 check(workflow:find("steps.openmw-build.outcome != 'skipped'", 1, true) ~= nil
   and workflow:find('always() && !cancelled()', 1, true) ~= nil,
   'hosted compiler cache save must still run after failed OpenMW smoke tests')
