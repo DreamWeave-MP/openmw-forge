@@ -497,6 +497,13 @@ suite.describe('shell-free execution planning', function()
     shellFree(result)
   end)
 
+  suite.it('starts every build container under an init that forwards signals', function()
+    local plans = { plan({ 'deps' }), plan({ 'build', '--source', Source }) }
+    local runs = [for result in plans for step in result.steps if step.args[1] == 'run' => step.args]
+    test.expect(#runs).toBe(2)
+    test.expect(all[for command in runs => has(command, '--init')]).toBeTruthy()
+  end)
+
   suite.it('forwards dependency build concurrency and clean/preprovisioned flags', function()
     local result = plan({ 'deps', '--jobs', '12', '--no-system-packages', '--clean' })
     test.expect(has(result.steps[2].args, '--jobs')).toBeTruthy()
