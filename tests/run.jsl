@@ -41,7 +41,11 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(workflow).toContain('artifact_namespace: ${{ steps.config.outputs.artifact_namespace }}')
     test.expect(workflow).toContain('artifacts/${{ needs.preflight.outputs.artifact_namespace }}')
     test.expect(workflow).toContain("contains(github.event.head_commit.message, '[qualify-clockwork]')")
-    test.expect(workflow).toContain("github.event_name != 'push' && always()")
+    -- always() in a job's if keeps it running through a cancel, since GitHub re-evaluates it then.
+    test.expect(workflow).toContain("github.event_name != 'push' && !cancelled()")
+    test.expect(workflow).toContain("      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.should_build == 'true'")
+    test.expect((string.find(workflow, "'push' && always()", 1, true))).toBeNil()
+    test.expect((string.find(workflow, '      always() && needs.preflight', 1, true))).toBeNil()
     test.expect(workflow).toContain('bash tests/release_preflight.sh')
     test.expect(workflow).toContain('bash tests/release_candidate.sh')
     test.expect(workflow).toContain('tools/uberbranch.jsl --build-only')
@@ -495,6 +499,13 @@ suite.describe('shell-free execution planning', function()
     test.expect(has(result.steps[2].args, '__deps')).toBeTruthy()
     test.expect(has(result.steps[2].args, '/usr/local/bin/openmw-forge')).toBeTruthy()
     shellFree(result)
+  end)
+
+  suite.it('starts every build container under an init that forwards signals', function()
+    local plans = { plan({ 'deps' }), plan({ 'build', '--source', Source }) }
+    local runs = [for result in plans for step in result.steps if step.args[1] == 'run' => step.args]
+    test.expect(#runs).toBe(2)
+    test.expect(all[for command in runs => has(command, '--init')]).toBeTruthy()
   end)
 
   suite.it('forwards dependency build concurrency and clean/preprovisioned flags', function()
