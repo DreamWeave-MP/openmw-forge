@@ -49,6 +49,10 @@ during the build to generate its shader variants and SPIR-V sets. Forge therefor
 SDK's `installed/<triplet>/lib` and Qt's `lib` directories on `LD_LIBRARY_PATH` for every
 `cmake --build` and for the GoogleTests. The packaged RPATH stays the same.
 
+The SDK builds OSG from openmw/osg at `e568aace` (PR #55, "correct-image-size"). The earlier pin
+sized block-compressed images wrongly, so OpenMW's private DDS mapping fell back to a copy and
+`ResourceImageManager.maps_dds_privately` failed.
+
 The builder image installs `vulkan-validation-layers`. Clockwork's frame-graph GoogleTests
 leave out a barrier on purpose and expect synchronization validation to report the hazard, so
 without the layer they fail. Adding it changes the toolchain image, and with it the SDK cache key,
