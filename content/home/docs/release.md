@@ -58,12 +58,6 @@ leave out a barrier on purpose and expect synchronization validation to report t
 without the layer they fail. Adding it changes the toolchain image, and with it the SDK cache key,
 so the first run after the change rebuilds the dependency SDK.
 
-Cancelling a run stops it within seconds. Every container Forge starts carries the label
-`org.openmw.forge.build`, and its build containers run under `--init`, so the signals that
-reach them are forwarded. A cancelled CI step only signals its own shell, which the Docker
-client outlives, so both container steps trap the signal, kill the labelled containers, stop
-Forge and exit. Without the trap the runner waited on the Docker client until force-cancel.
-
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to

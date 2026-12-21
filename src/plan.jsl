@@ -2,7 +2,6 @@
 local argsModule = require '@forge/args'
 local sourceModule = require '@forge/source'
 local process = require '@dream/process'
-local util = require '@forge/native-util'
 
 type Options = argsModule.Options
 export type Step = { name: string, program: string, args: { string }, cwd: string, env: { [string]: string } }
@@ -102,10 +101,7 @@ local function depsSteps(plan: Plan, options: Options)
     table.insert(plan.directories, checkout)
     table.insert(plan.directories, binaries)
     local command = {
-      -- --init makes a signal-forwarding init PID 1: the kernel drops SIGINT and SIGTERM sent to a
-      -- PID 1 without handlers, which left cancelled builds running.
-      'run', '--rm', '--init', '--label', util.containerLabel,
-      '-v', containerVolume(options, options.depsOutput, '/depout', false),
+      'run', '--rm', '-v', containerVolume(options, options.depsOutput, '/depout', false),
       '-v', containerVolume(options, checkout, '/forge/work/vcpkg', false),
       '-v', containerVolume(options, binaries, '/forge/work/vcpkg-binaries', false),
       'openmw-forge:alma9', '/usr/local/bin/openmw-forge', '__deps',
@@ -138,7 +134,7 @@ local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
   table.insert(plan.requiredFiles, options.source .. '/CMakeLists.txt')
   if options.mode == 'container' then
     local exec = {
-      'run', '--rm', '--init', '--label', util.containerLabel,
+      'run', '--rm',
       '-v', containerVolume(options, options.source, '/src', true),
       '-v', containerVolume(options, options.build, '/build', false),
       '-v', containerVolume(options, options.deps, '/deps', false),

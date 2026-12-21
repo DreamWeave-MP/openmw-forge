@@ -305,13 +305,7 @@ jobs:
           FORGE_INPUTS_JSON: ${{ needs.preflight.outputs.inputs_json }}
           FORGE_REQUESTED_REF: ${{ needs.preflight.outputs.requested_ref }}
           FORGE_RELEASE_PROFILE: ${{ needs.preflight.outputs.profile }}
-        run: |
-          # A cancelled step only signals this shell. Kill Forge's labelled containers so the docker
-          # clients exit and close the step's output, or the runner waits on them until force-cancel.
-          trap 'docker ps -q --filter label=org.openmw.forge.build | xargs -r docker kill; kill "$forge" 2>/dev/null; wait; exit 130' INT TERM
-          jess run --trusted --package . tools/uberbranch.jsl --prepare-deps &
-          forge=$!
-          wait "$forge"
+        run: jess run --trusted --package . tools/uberbranch.jsl --prepare-deps
       - name: Preserve upstream vcpkg failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -365,13 +359,7 @@ jobs:
           FORGE_INPUTS_JSON: ${{ needs.preflight.outputs.inputs_json }}
           FORGE_REQUESTED_REF: ${{ needs.preflight.outputs.requested_ref }}
           FORGE_RELEASE_PROFILE: ${{ needs.preflight.outputs.profile }}
-        run: |
-          # A cancelled step only signals this shell. Kill Forge's labelled containers so the docker
-          # clients exit and close the step's output, or the runner waits on them until force-cancel.
-          trap 'docker ps -q --filter label=org.openmw.forge.build | xargs -r docker kill; kill "$forge" 2>/dev/null; wait; exit 130' INT TERM
-          jess run --trusted --package . tools/uberbranch.jsl --build-only > >(tee "$RUNNER_TEMP/forge-build.log") 2>&1 &
-          forge=$!
-          wait "$forge"
+        run: set -o pipefail; jess run --trusted --package . tools/uberbranch.jsl --build-only 2>&1 | tee "$RUNNER_TEMP/forge-build.log"
       - name: Report OpenMW build capacity even on failure
         if: ${{ always() && !cancelled() && steps.openmw-build.outcome != 'skipped' }}
         continue-on-error: true
