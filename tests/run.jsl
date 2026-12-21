@@ -918,6 +918,17 @@ suite.describe('adversarial 7z metadata validation', function()
   end)
 end)
 
+suite.describe('OpenMW build environment', function()
+  suite.it('lets tools the build runs load the SDK libraries the build-tree RPATH omits', function()
+    local options = parsed({ 'build', '--source', Source })
+    local environment = nativeOpenmw.buildTools(options)
+    local sdk = `{options.deps}/openmw-deps/installed/{options.triplet}/lib`
+    local qtLibrary = `{options.deps}/QT/{options.qtVersion}/gcc_64/lib`
+    test.expect(string.sub(environment.LD_LIBRARY_PATH, 1, #sdk + #qtLibrary + 1)).toBe(`{sdk}:{qtLibrary}`)
+    test.expect(environment.CCACHE_SLOPPINESS).toBe('pch_defines,time_macros')
+  end)
+end)
+
 suite.describe('Qt build contract', function()
   suite.it('rejects unsupported headless builds rather than failing during CMake', function()
     local options, message = args.parse({ 'build', '--no-qt' }, '/tmp/forge')

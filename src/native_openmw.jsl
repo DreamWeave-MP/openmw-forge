@@ -27,6 +27,16 @@ local function setTools(options: Options): { [string]: string }
   }
 end
 
+-- Build-tree binaries carry only the install RPATH ($ORIGIN/../lib). Tools the build runs, such
+-- as openmw-spirv, and the GoogleTests find the SDK's OSG and Qt through this path instead.
+local function buildTools(options: Options): { [string]: string }
+  local environment = setTools(options)
+  local inherited = process.env('LD_LIBRARY_PATH')
+  local sdk = `{options.deps}/openmw-deps/installed/{options.triplet}/lib:{options.deps}/QT/{options.qtVersion}/gcc_64/lib`
+  environment.LD_LIBRARY_PATH = if inherited and inherited ~= '' then `{sdk}:{inherited}` else sdk
+  return environment
+end
+
 local function installHostDeps()
   util.stream('dnf', { 'install', '-y', 'epel-release', 'dnf-plugins-core' })
   local crb = process.run('crb', { 'enable' }, { stdout = 'null', stderr = 'null' })
@@ -231,15 +241,15 @@ local function build(options: Options)
   local compileStarted = os.clock()
   -- Record elapsed compile time even when CMake exits unsuccessfully.
   local compiled, compileFailure = pcall(util.stream, 'cmake',
-    { '--build', options.build, '--parallel', tostring(jobs) }, nil, setTools(options))
+    { '--build', options.build, '--parallel', tostring(jobs) }, nil, buildTools(options))
   local compileSeconds = math.floor((os.clock() - compileStarted) * 1000) / 1000
   print(`FORGE_METRIC openmw_compile_seconds={compileSeconds}`)
 
   if not compiled then error(compileFailure) end
 
   if options.runTests then
-    util.stream('cmake', { '--build', options.build, '--target', 'openmw-tests', 'components-tests', '--parallel', tostring(jobs) }, nil, setTools(options))
-    local env = { LD_LIBRARY_PATH = options.deps .. '/openmw-deps/installed/' .. options.triplet .. '/lib:' .. options.deps .. '/QT/' .. options.qtVersion .. '/gcc_64/lib' }
+    local env = buildTools(options)
+    util.stream('cmake', { '--build', options.build, '--target', 'openmw-tests', 'components-tests', '--parallel', tostring(jobs) }, nil, env)
     for _, name in { 'openmw-tests', 'components-tests' } do
       local binary = options.build .. '/' .. name
       if not fs.isFile(binary) then error('missing GoogleTest binary: ' .. binary) end
@@ -256,4 +266,4 @@ local function build(options: Options)
 end
 
 
-return table.freeze { build = build, prepare = prepare, configure = configure, extractDeps = extractDeps }
+return table.freeze { build = build, prepare = prepare, configure = configure, extractDeps = extractDeps, buildTools = buildTools }

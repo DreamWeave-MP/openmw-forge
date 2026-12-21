@@ -43,6 +43,12 @@ instead of warping the pointer.
 vcpkg's binary cache doesn't notice a change to the builder's `-devel` packages,
 so such a change also gets a new cache namespace in `src/native_deps.jsl`.
 
+OpenMW binaries in the build tree carry only the install RPATH, `$ORIGIN/../lib`, so on
+their own they can't load the SDK's OSG or Qt. Clockwork runs one of them, `openmw-spirv`,
+during the build to generate its shader variants and SPIR-V sets. Forge therefore puts the
+SDK's `installed/<triplet>/lib` and Qt's `lib` directories on `LD_LIBRARY_PATH` for every
+`cmake --build` and for the GoogleTests. The packaged RPATH stays the same.
+
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to
