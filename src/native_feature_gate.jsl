@@ -105,4 +105,22 @@ local function validate(cache: string, compileCommands: string, features: { stri
   return true, nil
 end
 
-return table.freeze { cacheValues = cacheValues, validate = validate }
+-- SDL2 picks its optional X11 extensions from the headers present when it is compiled and
+-- leaves out any it can't find, without failing. Without Xcursor its X11 cursors are cut to one
+-- bit, which XWayland users see too, since SDL2 prefers X11. vcpkg's binary cache keys on the
+-- port, not on the system -devel packages, so check the SDK's own SDL_config.h.
+local SdlRequiredDefines = { 'SDL_VIDEO_DRIVER_X11', 'SDL_VIDEO_DRIVER_X11_XCURSOR', 'SDL_VIDEO_DRIVER_WAYLAND' }
+
+local function sdlConfig(content: string): (boolean, string?)
+  local defined: { [string]: boolean } = {}
+  for line in content:gmatch('[^\r\n]+') do
+    local name = line:match('^%s*#define%s+([%w_]+)%s+1%s*$')
+    if name then defined[name] = true end
+  end
+
+  local missing = [for name in SdlRequiredDefines if not defined[name] => name]
+  if #missing > 0 then return false, 'SDL2 was built without ' .. table.concat(missing, ', ') end
+  return true, nil
+end
+
+return table.freeze { cacheValues = cacheValues, validate = validate, sdlConfig = sdlConfig }

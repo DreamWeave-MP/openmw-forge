@@ -158,6 +158,13 @@ local function configure(options: Options)
   local qtRoot = qt.requireInstallation(options)
   if not fs.isDir(lib .. '/lib') then error('missing vcpkg installed libs: ' .. lib) end
   if not fs.isFile(installed .. '/scripts/buildsystems/vcpkg.cmake') then error('missing vcpkg CMake toolchain') end
+  -- An SDK built elsewhere, or before Forge checked this, can carry an SDL2 without Xcursor.
+  local sdlHeader = lib .. '/include/SDL2/SDL_config.h'
+  if not fs.isFile(sdlHeader) then error('dependency SDK lacks ' .. sdlHeader) end
+  local sdlComplete, sdlReason = featureGate.sdlConfig(util.file(sdlHeader))
+  if not sdlComplete then
+    error(`dependency SDK is unfit: {sdlReason}; rebuild it with \`openmw-forge deps\``)
+  end
 
   local flags = {
     '-S', options.source, '-B', options.build,

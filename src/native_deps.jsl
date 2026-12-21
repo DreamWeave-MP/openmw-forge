@@ -10,6 +10,7 @@ type Options = args.Options
 local sdkCache = require '@forge/native-sdk-cache'
 local abi = require '@forge/native-abi'
 local vcpkgPython = require '@forge/native-vcpkg-python'
+local featureGate = require '@forge/native-feature-gate'
 local Revision = config.vcpkgRevision
 
 local function installDependencies()
@@ -131,8 +132,10 @@ local function runUnlocked(options: Options)
   -- The binary cache is a host volume for containers, and persistent locally.
   -- Never restore packages built against the previous, floating EL9 glibc.
   -- The host-mounted parent persists, but the ABI baseline has a dedicated
-  -- vcpkg binary-cache namespace for local and container executions.
-  local binaryCache = options.root .. '/work/vcpkg-binaries/alma9-5-glibc234-v1'
+  -- vcpkg binary-cache namespace for local and container executions. vcpkg's ABI
+  -- hash ignores system -devel packages, so changing which ones a port can find
+  -- needs a new namespace too: v2 rebuilt SDL2 once libXcursor-devel was present.
+  local binaryCache = options.root .. '/work/vcpkg-binaries/alma9-5-glibc234-v2'
   util.mkdir(binaryCache)
   env.VCPKG_DEFAULT_BINARY_CACHE = binaryCache
   local install = installedRoot(vcpkg)
@@ -160,6 +163,12 @@ local function runUnlocked(options: Options)
   print('Preflight: verifying installed SDK symlinks and AlmaLinux 9 ABI before 7z export')
   archiveSafety.validateExtractedLinks(installedTree)
   abi.scanAbi(installedTree)
+  local sdlHeader = installedTree .. '/include/SDL2/SDL_config.h'
+  if not fs.isFile(sdlHeader) then error('installed SDK lacks ' .. sdlHeader) end
+  local sdlComplete, sdlReason = featureGate.sdlConfig(util.file(sdlHeader))
+  if not sdlComplete then
+    error(`{sdlReason}; install the X11 and Wayland -devel packages it needs and rebuild SDL2`)
+  end
 
   -- vcpkg exports to a temporary directory. Validation must pass before the
   -- previous production artifact can be replaced.

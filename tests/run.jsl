@@ -937,6 +937,28 @@ suite.describe('embedded assets, versions, and archive names', function()
     test.expect(assets['openmw/templates/runtime_wrapper.sh.in']).toContain('LD_LIBRARY_PATH')
   end)
 
+  suite.it('refuses an SDK whose SDL2 was built without Xcursor', function()
+    local complete = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
+      .. '#define SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR "libXcursor.so.1"\n#define SDL_VIDEO_DRIVER_X11_XCURSOR 1\n'
+    local ok, reason = nativeFeatureGate.sdlConfig(complete)
+    test.expect(ok).toBeTruthy()
+    test.expect(reason).toBeNil()
+
+    -- The lines the April 2026 SDK's SDL_config.h holds, whose cursors were one bit deep.
+    local withoutXcursor = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
+      .. '/* #undef SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR */\n/* #undef SDL_VIDEO_DRIVER_X11_XCURSOR */\n'
+    local missing, why = nativeFeatureGate.sdlConfig(withoutXcursor)
+    test.expect(missing).toBeFalsy()
+    test.expect(why).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11_XCURSOR')
+
+    -- The library name it would load is no proof that the support was compiled in.
+    local nameOnly = '#define SDL_VIDEO_DRIVER_WAYLAND 1\n#define SDL_VIDEO_DRIVER_X11 1\n'
+      .. '#define SDL_VIDEO_DRIVER_X11_DYNAMIC_XCURSOR "libXcursor.so.1"\n'
+    test.expect((nativeFeatureGate.sdlConfig(nameOnly))).toBeFalsy()
+    local _, empty = nativeFeatureGate.sdlConfig('')
+    test.expect(empty).toBe('SDL2 was built without SDL_VIDEO_DRIVER_X11, SDL_VIDEO_DRIVER_X11_XCURSOR, SDL_VIDEO_DRIVER_WAYLAND')
+  end)
+
   suite.it('pins a content-addressed dependency SDK protocol', function()
     local fields = sdkCache.metadata('profile=alma9\ninputs_sha256=abc\narchive_sha256=def\n')
     test.expect(fields.profile).toBe('alma9')
@@ -981,6 +1003,7 @@ suite.describe('embedded assets, versions, and archive names', function()
     test.expect(dockerfile).toContain('0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  /tmp/cmake-3.31.12.tar.gz')
     test.expect((string.find(dockerfile, ' cmake ninja-build', 1, true))).toBeNil()
     test.expect(dockerfile).toContain('vulkan-loader-devel')
+    test.expect(dockerfile).toContain('libXcursor-devel')
     test.expect(dockerfile).toContain('rpm -q glibc glibc-common')
     test.expect(dockerfile).toContain('nm -D --defined-only')
     test.expect(dockerfile).toContain('__memcmpeq|_dl_find_object|epoll_pwait2')

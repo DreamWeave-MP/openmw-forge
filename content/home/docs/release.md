@@ -33,6 +33,14 @@ available to Clockwork without enabling Vulkan rendering in upstream/master.
 The manifest change invalidates the dependency SDK identity and requires a new
 SDK build; CI does not perform frame capture or renderer verification.
 
+SDL2 builds X11 Xcursor support only when `libXcursor-devel` is installed while it
+compiles, and without it X11 and XWayland get one-bit cursors. Forge refuses an SDK whose
+`include/SDL2/SDL_config.h` lacks `SDL_VIDEO_DRIVER_X11_XCURSOR`, both when it
+exports one and before it configures OpenMW against one. To check a shipped build:
+`strings lib/libSDL2-2.0.so.0 | grep libXcursor` prints `libXcursor.so.1`.
+vcpkg's binary cache doesn't notice a change to the builder's `-devel` packages,
+so such a change also gets a new cache namespace in `src/native_deps.jsl`.
+
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to
