@@ -1024,6 +1024,8 @@ suite.describe('embedded assets, versions, and archive names', function()
     test.expect(dockerfile).toContain('0dc2e9a6860f06bf10bd8fadc03e35d9eeb4df46e33763a7e480e987758f385c  /tmp/cmake-3.31.12.tar.gz')
     test.expect((string.find(dockerfile, ' cmake ninja-build', 1, true))).toBeNil()
     test.expect(dockerfile).toContain('vulkan-loader-devel')
+    -- Clockwork's frame-graph GoogleTests need synchronization validation to report hazards.
+    test.expect(dockerfile).toContain('vulkan-validation-layers')
     test.expect(dockerfile).toContain('libXcursor-devel')
     test.expect(dockerfile).toContain('libXi-devel')
     test.expect(dockerfile).toContain('rpm -q glibc glibc-common')

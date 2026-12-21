@@ -49,6 +49,11 @@ during the build to generate its shader variants and SPIR-V sets. Forge therefor
 SDK's `installed/<triplet>/lib` and Qt's `lib` directories on `LD_LIBRARY_PATH` for every
 `cmake --build` and for the GoogleTests. The packaged RPATH stays the same.
 
+The builder image installs `vulkan-validation-layers`. Clockwork's frame-graph GoogleTests
+leave out a barrier on purpose and expect synchronization validation to report the hazard, so
+without the layer they fail. Adding it changes the toolchain image, and with it the SDK cache key,
+so the first run after the change rebuilds the dependency SDK.
+
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to

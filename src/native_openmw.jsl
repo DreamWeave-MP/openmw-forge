@@ -46,7 +46,7 @@ local function installHostDeps()
 
   util.stream('dnf', {
     'install', '-y', 'gcc-toolset-13', 'cmake', 'ccache', 'lld', 'git', 'python3-pip',
-    'mesa-libGL-devel', 'mesa-libEGL-devel', 'libxkbcommon-devel',
+    'mesa-libGL-devel', 'mesa-libEGL-devel', 'vulkan-validation-layers', 'libxkbcommon-devel',
     'libxkbcommon-x11', 'libxcb', 'xcb-util', 'xcb-util-image',
     'xcb-util-keysyms', 'xcb-util-wm', 'xcb-util-renderutil',
     'xcb-util-cursor', 'binutils', 'tar', 'gzip', 'p7zip', 'curl',
