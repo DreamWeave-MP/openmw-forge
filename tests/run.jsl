@@ -41,7 +41,11 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(workflow).toContain('artifact_namespace: ${{ steps.config.outputs.artifact_namespace }}')
     test.expect(workflow).toContain('artifacts/${{ needs.preflight.outputs.artifact_namespace }}')
     test.expect(workflow).toContain("contains(github.event.head_commit.message, '[qualify-clockwork]')")
-    test.expect(workflow).toContain("github.event_name != 'push' && always()")
+    -- always() in a job's if keeps it running through a cancel, since GitHub re-evaluates it then.
+    test.expect(workflow).toContain("github.event_name != 'push' && !cancelled()")
+    test.expect(workflow).toContain("      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.should_build == 'true'")
+    test.expect((string.find(workflow, "'push' && always()", 1, true))).toBeNil()
+    test.expect((string.find(workflow, '      always() && needs.preflight', 1, true))).toBeNil()
     test.expect(workflow).toContain('bash tests/release_preflight.sh')
     test.expect(workflow).toContain('bash tests/release_candidate.sh')
     test.expect(workflow).toContain('tools/uberbranch.jsl --build-only')

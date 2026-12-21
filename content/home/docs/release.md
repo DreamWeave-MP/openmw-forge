@@ -58,6 +58,10 @@ leave out a barrier on purpose and expect synchronization validation to report t
 without the layer they fail. Adding it changes the toolchain image, and with it the SDK cache key,
 so the first run after the change rebuilds the dependency SDK.
 
+The build and publish jobs run after jobs that may be skipped, so their `if` conditions start
+with `!cancelled()`. They used `always()`, but GitHub re-evaluates a running job's `if` when a
+run is cancelled and keeps the job if it is still true, so cancelling never stopped a build.
+
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to

@@ -199,13 +199,16 @@ jobs:
             fi
           fi
 
+  # Jobs that must run after a skipped job use !cancelled(), never always(): GitHub re-evaluates a
+  # running job's if on cancel and keeps the job when it is still true, so always() made the build
+  # and publish jobs uncancellable.
   build:
     name: Build OpenMW on GitHub-hosted Ubuntu (AlmaLinux 9 containers)
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     needs: [preflight, recover-candidate]
     if: >-
-      always() && needs.preflight.result == 'success' && needs.preflight.outputs.should_build == 'true'
+      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.should_build == 'true'
       && (needs.recover-candidate.result == 'success' || needs.recover-candidate.result == 'skipped')
       && needs.recover-candidate.outputs.candidate_valid != 'true'
     permissions:
@@ -440,7 +443,7 @@ jobs:
     name: Verify transferred files and publish das-uberbranch
     needs: [preflight, recover-candidate, build]
     if: >-
-      github.event_name != 'push' && always() && needs.preflight.result == 'success'
+      github.event_name != 'push' && !cancelled() && needs.preflight.result == 'success'
       && (needs.preflight.outputs.should_build == 'true' || inputs.force_republish)
       && (needs.build.result == 'success' || needs.recover-candidate.outputs.candidate_valid == 'true')
     runs-on: ubuntu-24.04
