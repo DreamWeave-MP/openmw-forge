@@ -263,7 +263,7 @@ end
 local function closureCommand(imageTag: string, volume: string,
   entries: { string }, from: number, last: number): { string }
   local command = {
-    'run', '--rm', '--network', 'none', '-v', volume, '-w', '/pkg',
+    'run', '--rm', '--label', util.containerLabel, '--network', 'none', '-v', volume, '-w', '/pkg',
     '-e', 'LD_LIBRARY_PATH=/pkg/lib', '-e', 'QT_PLUGIN_PATH=/pkg/plugins',
     imageTag, 'timeout', '--signal=TERM', '--kill-after=2s', '120s', 'ldd',
   }
@@ -305,7 +305,7 @@ local function runDistroCommandUnsafe(engine: string, imageTag: string, volume: 
   testEnvironment: { [string]: string }?)
   local label = tag .. '/' .. entry
   local invocation = {
-    'run', '--detach', '--network', 'none', '-v', volume, '-w', '/pkg',
+    'run', '--detach', '--label', util.containerLabel, '--network', 'none', '-v', volume, '-w', '/pkg',
     '-e', 'LD_LIBRARY_PATH=/pkg/lib', '-e', 'QT_PLUGIN_PATH=/pkg/plugins',
     '-e', 'QT_QPA_PLATFORM=offscreen', imageTag, '/pkg/' .. entry,
   }

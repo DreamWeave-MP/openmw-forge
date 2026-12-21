@@ -221,7 +221,12 @@ local function tool(names: { string }): string
   error(`required executable unavailable: {table.concat(names, ', ')}`)
 end
 
+-- Every container Forge starts carries this label, so a cancelled CI step can kill them all:
+-- a container outlives the docker client that started it.
+local ContainerLabel = 'org.openmw.forge.build'
+
 return table.freeze {
+  containerLabel = ContainerLabel,
   checked = checked, sha256 = sha256, stream = stream, mkdir = mkdir, remove = remove,
   write = write, copy = copy, tree = tree, list = list, file = file, tool = tool,
   resolveJobs = resolveJobs, prepareBuildRoot = prepareBuildRoot,

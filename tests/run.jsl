@@ -45,6 +45,9 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(workflow).toContain('bash tests/release_preflight.sh')
     test.expect(workflow).toContain('bash tests/release_candidate.sh')
     test.expect(workflow).toContain('tools/uberbranch.jsl --build-only')
+    -- Both container steps kill the labelled containers when cancelled, then wait for Forge.
+    local _, traps = string.gsub(workflow, `docker ps %-q %-%-filter label={util.containerLabel} | xargs %-r docker kill`, '')
+    test.expect(traps).toBe(2)
     test.expect(workflow).toContain('--verify-artifacts "$PWD/recovered-candidate"')
     test.expect(workflow).toContain('key: ${{ steps.ccache.outputs.cache-primary-key }}')
     test.expect(workflow).toContain('### Completed smoke outcomes')
@@ -495,6 +498,16 @@ suite.describe('shell-free execution planning', function()
     test.expect(has(result.steps[2].args, '__deps')).toBeTruthy()
     test.expect(has(result.steps[2].args, '/usr/local/bin/openmw-forge')).toBeTruthy()
     shellFree(result)
+  end)
+
+  suite.it('starts every build container with a forwarding init and the cancellation label', function()
+    local plans = { plan({ 'deps' }), plan({ 'build', '--source', Source }) }
+    local runs = [for result in plans for step in result.steps if step.args[1] == 'run' => step.args]
+    test.expect(#runs).toBe(2)
+    for _, command in runs do
+      test.expect(has(command, '--init')).toBeTruthy()
+      test.expect(command[(table.find(command, '--label') or 0) + 1]).toBe(util.containerLabel)
+    end
   end)
 
   suite.it('forwards dependency build concurrency and clean/preprovisioned flags', function()
