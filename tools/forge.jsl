@@ -27,6 +27,7 @@ Common switches:
   --mode container|local    Default: container
   --engine podman|docker    Default: podman
   --linker lld|bfd          Default: lld; bfd is gcc-toolset-13's GNU ld
+  --lto                     Link-time optimization with bfd; much slower links
   --deps-archive FILE|HTTPS_URL   Existing dependency export (build)
   --deps-sha256 HEX          Required for HTTPS archives; verifies cached data
   --deps-output PATH        Dependency export directory
@@ -69,6 +70,7 @@ Usage: forge build (--source DIR | --repo URL --ref REF) [OPTIONS]
   --deps-sha256 HEX    Required SHA-256 for remote archives
   --no-prepare         Reuse already extracted dependencies and Qt
   --run-tests          Build and execute OpenMW GoogleTests
+  --lto                Smaller, faster binaries; needs its own --build-dir
   --build-dir DIR --deps-prefix DIR --output-dir DIR
   --mode container|local --engine podman|docker --jobs auto|N
 ]],

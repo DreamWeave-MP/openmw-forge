@@ -57,6 +57,7 @@ local function flags(options: Options, inner: boolean): { string }
     { options.noSystemPackages or inner, '--no-system-packages' },
     { options.noCcache, '--no-ccache' }, { options.noPrepare, '--no-prepare' },
     { options.noCompat, '--no-compat' }, { options.noSmoke, '--no-smoke' },
+    { options.lto, '--lto' },
   } do
     if toggle[1] then table.insert(output, toggle[2] :: string) end
   end
@@ -187,6 +188,16 @@ local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
   end
 end
 
+local function refuseLto(options: Options): string?
+  if not options.lto then return nil end
+  if options.command ~= 'build' and options.command ~= 'pipeline' then return '--lto requires build or pipeline' end
+
+  if options.linker ~= 'bfd' then
+    return '--lto requires --linker bfd; lld links GCC LTO objects without LTO, or not at all'
+  end
+  return nil
+end
+
 local function build(options: Options): (Plan?, string?)
   if options.mode ~= 'container' and options.mode ~= 'local' then
     return nil, 'mode must be container or local; distrobox orchestration is no longer supported'
@@ -199,6 +210,9 @@ local function build(options: Options): (Plan?, string?)
   if options.linker ~= 'lld' and options.linker ~= 'bfd' then
     return nil, 'linker must be lld or bfd'
   end
+
+  local ltoRefusal = refuseLto(options)
+  if ltoRefusal then return nil, ltoRefusal end
 
   if not string.match(options.triplet, '^[%w%-]+$') then
     return nil, 'invalid triplet'
