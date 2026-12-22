@@ -55,8 +55,11 @@ sized block-compressed images wrongly, so OpenMW's private DDS mapping fell back
 
 The builder image installs `vulkan-validation-layers`. Clockwork's frame-graph GoogleTests
 leave out a barrier on purpose and expect synchronization validation to report the hazard, so
-without the layer they fail. Adding it changes the toolchain image, and with it the SDK cache key,
-so the first run after the change rebuilds the dependency SDK.
+without the layer they fail. The layer and its matching `spirv-tools-libs` come from the
+AlmaLinux 9.7 vault at pinned versions, while everything else stays on 9.5. The 9.5 layer
+(1.3.283) does not follow timeline-semaphore waits, so it reported hazards between frames that
+OpenMW does wait for. Changing the layer changes the toolchain image, and with it the SDK cache
+key, so the first run after the change rebuilds the dependency SDK.
 
 The build and publish jobs run after jobs that may be skipped, so their `if` conditions start
 with `!cancelled()`. They used `always()`, but GitHub re-evaluates a running job's `if` when a
