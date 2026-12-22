@@ -31,11 +31,25 @@ RUN dnf config-manager --set-enabled crb
 # AlmaLinux 9 ships curl-minimal; full curl conflicts with the base RPM.
 RUN dnf install -y git tar gzip p7zip zip unzip curl-minimal gcc-toolset-13 ninja-build ccache lld \
     perl autoconf autoconf-archive automake libtool nasm pkgconfig mesa-libGL-devel \
-    mesa-libEGL-devel vulkan-loader-devel vulkan-validation-layers libXcursor-devel libXi-devel libX11-devel libXft-devel libXext-devel \
+    mesa-libEGL-devel vulkan-loader-devel libXcursor-devel libXi-devel libX11-devel libXft-devel libXext-devel \
     libxkbcommon-devel libxkbcommon-x11 wayland-devel texinfo gettext-devel \
     kernel-headers python3 python3-pip make patch libstdc++ \
     libxcb xcb-util xcb-util-image xcb-util-keysyms xcb-util-wm \
     xcb-util-renderutil xcb-util-cursor && dnf clean all
+# AlmaLinux 9.5's validation layer (1.3.283) does not follow timeline-semaphore waits,
+# so it reports write-after-write hazards between frames that OpenMW does wait for.
+# Take the layer, and the SPIRV-Tools it was built with, from the 9.7 vault. The layer
+# RPM names no SPIRV-Tools version, so DNF alone would keep the 9.5 one. includepkgs
+# keeps the rest of 9.7, its glibc above all, out of this image. Tests load the layer;
+# releases do not ship it.
+RUN printf '%s\n' \
+      '[forge-validation]' 'name=AlmaLinux 9.7 AppStream (Vulkan validation only)' 'baseurl=https://vault.almalinux.org/9.7/AppStream/$basearch/os/' 'enabled=0' 'gpgcheck=1' 'gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux-9' 'includepkgs=vulkan-validation-layers,spirv-tools-libs' \
+      > /etc/yum.repos.d/forge-validation-9.7.repo \
+    && dnf install -y --enablerepo=forge-validation \
+      vulkan-validation-layers-1.4.313.0-1.el9 spirv-tools-libs-2025.2-1.el9 \
+    && rpm -q vulkan-validation-layers-1.4.313.0-1.el9 spirv-tools-libs-2025.2-1.el9 \
+    && python3 -c 'import ctypes, os; ctypes.CDLL("libVkLayer_khronos_validation.so", mode=os.RTLD_NOW)' \
+    && dnf clean all
 # Verify again after all DNF transactions: later installs must not replace
 # libc with the specific RHEL 9.7 GLIBC_2.35 backport exports.
 RUN rpm -q glibc glibc-common \

@@ -442,8 +442,10 @@ jobs:
   publish:
     name: Verify transferred files and publish das-uberbranch
     needs: [preflight, recover-candidate, build]
+    # Runs on any other branch build and test, but must not replace the public release.
     if: >-
-      github.event_name != 'push' && !cancelled() && needs.preflight.result == 'success'
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && github.event_name != 'push' && !cancelled() && needs.preflight.result == 'success'
       && (needs.preflight.outputs.should_build == 'true' || inputs.force_republish)
       && (needs.build.result == 'success' || needs.recover-candidate.outputs.candidate_valid == 'true')
     runs-on: ubuntu-24.04
