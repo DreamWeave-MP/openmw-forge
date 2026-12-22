@@ -8,6 +8,7 @@ export type Options = {
   mode: string,
   engine: string,
   linker: string, -- lld or bfd, passed to CMake as CMAKE_LINKER_TYPE
+  lto: boolean, -- link-time optimization, with bfd only: lld can't use GCC's LTO objects
   source: string,
   repo: string,
   ref: string,
@@ -82,6 +83,7 @@ local Booleans: { [string]: string } = {
   ['--run-tests'] = 'runTests',
   ['--no-system-packages'] = 'noSystemPackages',
   ['--no-ccache'] = 'noCcache',
+  ['--lto'] = 'lto',
   ['--no-prepare'] = 'noPrepare',
   ['--no-compat'] = 'noCompat',
   ['--no-smoke'] = 'noSmoke',
@@ -96,6 +98,7 @@ local function defaults(root: string): Options
     mode = 'container',
     engine = 'podman',
     linker = config.linker,
+    lto = false,
     source = '',
     repo = '',
     ref = 'HEAD',
@@ -147,6 +150,7 @@ local function parse(argv: { string }, root: string): (Options?, string?)
     options.helpFor = argv[2]
     return options, nil
   end
+  local linkerChosen = false
   local position = 2
   while position <= #argv do
     local token = argv[position]
@@ -172,6 +176,7 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif booleanKey == 'runTests' then options.runTests = true
       elseif booleanKey == 'noSystemPackages' then options.noSystemPackages = true
       elseif booleanKey == 'noCcache' then options.noCcache = true
+      elseif booleanKey == 'lto' then options.lto = true
       elseif booleanKey == 'noPrepare' then options.noPrepare = true
       elseif booleanKey == 'noCompat' then options.noCompat = true
       elseif booleanKey == 'noSmoke' then options.noSmoke = true
@@ -223,7 +228,9 @@ local function parse(argv: { string }, root: string): (Options?, string?)
 
       if field == 'mode' then options.mode = value
       elseif field == 'engine' then options.engine = value
-      elseif field == 'linker' then options.linker = value
+      elseif field == 'linker' then
+        options.linker = value
+        linkerChosen = true
       elseif field == 'source' then options.source = value
       elseif field == 'repo' then options.repo = value
       elseif field == 'ref' then options.ref = value
@@ -244,6 +251,8 @@ local function parse(argv: { string }, root: string): (Options?, string?)
     end
     position += 1
   end
+
+  if options.lto and not linkerChosen then options.linker = 'bfd' end
   return options, nil
 end
 

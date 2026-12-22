@@ -743,6 +743,45 @@ suite.describe('path and configuration safety', function()
     local fallbackArgs = fallback[#fallback].args
     test.expect(defaultArgs[(table.find(defaultArgs, '--linker') or 0) + 1]).toBe('lld')
     test.expect(fallbackArgs[(table.find(fallbackArgs, '--linker') or 0) + 1]).toBe('bfd')
+    test.expect(has(defaultArgs, '--lto')).toBeFalsy()
+  end)
+
+  suite.it('links LTO builds with bfd, inside the build container too', function()
+    for _, command in { 'build', 'pipeline' } do
+      local steps = plan({ command, '--source', Source, '--lto' }).steps
+      local inner = steps[#steps].args
+      test.expect(has(inner, '--lto')).toBeTruthy()
+      test.expect(inner[(table.find(inner, '--linker') or 0) + 1]).toBe('bfd')
+    end
+
+    test.expect(parsed({ 'build', '--source', Source, '--linker', 'bfd', '--lto' }).linker).toBe('bfd')
+    fails({ 'build', '--source', Source, '--lto', '--linker', 'lld' }, '--lto requires --linker bfd')
+    fails({ 'build', '--source', Source, '--linker', 'lld', '--lto' }, '--lto requires --linker bfd')
+    fails({ 'package', '--source', Source, '--lto' }, '--lto requires build or pipeline')
+    fails({ 'deps', '--lto' }, '--lto requires build or pipeline')
+  end)
+
+  suite.it('limits LTO links to one at a time and one thread per job', function()
+    local flags = nativeOpenmw.ltoFlags(6)
+    test.expect(has(flags, '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON')).toBeTruthy()
+    test.expect(has(flags, '-DCMAKE_EXE_LINKER_FLAGS=-flto=6')).toBeTruthy()
+    test.expect(has(flags, '-DCMAKE_JOB_POOLS=link=1')).toBeTruthy()
+    test.expect(has(flags, '-DCMAKE_JOB_POOL_LINK=link')).toBeTruthy()
+  end)
+
+  suite.it('refuses to switch a build directory to or from LTO', function()
+    local plain = 'CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\nCMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG:BOOL=ON\n'
+    local withLto = 'CMAKE_INTERPROCEDURAL_OPTIMIZATION:UNINITIALIZED=ON\n' .. plain
+    nativeOpenmw.checkLto(plain, false)
+    nativeOpenmw.checkLto(withLto, true)
+    nativeOpenmw.checkLto(plain .. withLto, true)
+    -- A mismatch raises before CMake can touch the directory.
+    local switchedOn, onMessage = pcall(nativeOpenmw.checkLto, plain, true)
+    local switchedOff, offMessage = pcall(nativeOpenmw.checkLto, withLto, false)
+    test.expect(switchedOn).toBeFalsy()
+    test.expect(switchedOff).toBeFalsy()
+    test.expect(tostring(onMessage)).toContain('configured without --lto')
+    test.expect(tostring(offMessage)).toContain('configured with --lto')
   end)
 
   suite.it('rejects missing required source or tarballs', function()
