@@ -65,6 +65,9 @@ The build and publish jobs run after jobs that may be skipped, so their `if` con
 with `!cancelled()`. They used `always()`, but GitHub re-evaluates a running job's `if` when a
 run is cancelled and keeps the job if it is still true, so cancelling never stopped a build.
 
+Only runs on `main` publish. A run started on another branch builds, tests and uploads its
+candidate artifact, then skips the publish job.
+
 Release tags follow the source identity: **Clockwork** publishes to
 [`das-uberbranch`](https://github.com/DreamWeave-MP/openmw-forge/releases/tag/das-uberbranch)
 and **upstream/master** publishes to

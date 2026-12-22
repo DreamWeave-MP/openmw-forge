@@ -43,6 +43,8 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(workflow).toContain("contains(github.event.head_commit.message, '[qualify-clockwork]')")
     -- always() in a job's if keeps it running through a cancel, since GitHub re-evaluates it then.
     test.expect(workflow).toContain("github.event_name != 'push' && !cancelled()")
+    -- Only the default branch may replace a public release.
+    test.expect(workflow).toContain("      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)\n      && github.event_name != 'push'")
     test.expect(workflow).toContain("      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.should_build == 'true'")
     test.expect((string.find(workflow, "'push' && always()", 1, true))).toBeNil()
     test.expect((string.find(workflow, '      always() && needs.preflight', 1, true))).toBeNil()
