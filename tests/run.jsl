@@ -19,6 +19,8 @@ local nativeQt = require '@forge/native-qt'
 local nativeArchive = require '@forge/native-archive'
 local nativeAbi = require '@forge/native-abi'
 local runtimeElf = require '@forge/runtime-elf'
+local runtimePolicy = require '@forge/runtime-policy'
+local runtimeStaging = require '@forge/runtime-staging'
 local nativeSmoke = require '@forge/native-smoke'
 local nativePackage = require '@forge/native-package'
 local sdkCache = require '@forge/native-sdk-cache'
@@ -32,6 +34,31 @@ local releaseProfiles = require '@forge/release-profiles'
 local suite = test.new()
 
 suite.describe('runtime ELF records', function()
+  suite.it('reports provider conflicts and incidental SDL backups without changing selection', function()
+    local root = scratchRoot('runtime-selection')
+    util.write(root .. '/sdk/libSDL2-2.0.so.0.3200.10.no-xcursor.bak', 'backup')
+    util.write(root .. '/sdk/libicuuc.so.78', 'vcpkg ICU')
+    util.write(root .. '/qt/libicuuc.so.78', 'Qt ICU')
+    util.write(root .. '/sdk/libxcb-dri3.so.0', 'old host runtime')
+    util.write(root .. '/sdk/libasound.so.2', 'builder audio runtime')
+    local log = {}
+    util.mkdir(root .. '/stage/lib')
+    runtimeStaging.addLibraries(log, root .. '/sdk', root .. '/stage', {
+      category = 'vcpkg', input = 'lib', reason = 'test inputs',
+    }, function(_name: string): boolean return true end)
+
+    runtimeStaging.addLibraries(log, root .. '/qt', root .. '/stage', {
+      category = 'qt', input = 'lib', reason = 'test inputs',
+    }, function(_name: string): boolean return true end)
+    test.expect(log[#log].decision).toBe('shadowed-conflict')
+    test.expect(util.file(root .. '/stage/lib/libicuuc.so.78')).toBe('vcpkg ICU')
+    test.expect(fs.isFile(root .. '/stage/lib/libxcb-dri3.so.0')).toBeFalsy()
+    test.expect(fs.isFile(root .. '/stage/lib/libasound.so.2')).toBeFalsy()
+    local owner = runtimePolicy.ownership('libSDL2-2.0.so.0', log[1].path, 'library', 'vcpkg')
+    test.expect(owner).toBe('unexpected')
+    util.remove(root)
+  end)
+
   suite.it('distinguishes unversioned imports, weak imports, default aliases and hidden exports', function()
     local object = runtimeElf.parse([[
 ELF Header:

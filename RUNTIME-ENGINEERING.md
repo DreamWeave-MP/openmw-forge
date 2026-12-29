@@ -5,7 +5,7 @@ Started from Forge `cd19f542`, the same revision as the December audit. The audi
 | Work | Status and evidence |
 | --- | --- |
 | Runtime inventory | ELF parsing, archive/tree inputs, deterministic dependency candidates and an unversioned-symbol fixture are implemented. The local OpenGL tree took 7.31 s and 293,772 KiB peak RSS for 268 ELF files, 348 links and 37,217,204 bytes of JSON. Streaming JSON by entry cut peak RSS from 752,872 KiB in the first implementation. |
-| Staging provenance and ownership | In progress. Initial policy evaluation will report on the existing distribution before enforcing any removals. |
+| Staging provenance and ownership | Runtime sidecars capture OpenMW build/game assets, Qt and vcpkg inputs, RPM provenance when available, exclusions and differing competing inputs. Ownership is reporting-only. Both published and local packages can be inspected without assuming an origin for historical files. |
 | Minimal and graphics qualification | Pending. The existing Debian 13 RADV gate is still present. |
 | Expat, Fontconfig and feature coverage | Pending independent runtime experiments. The audit showed a warning and a compatibility risk, with no approved removal. |
 | Packaging, CI and documentation | Pending qualification and implementation in separate commits. |

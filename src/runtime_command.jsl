@@ -20,6 +20,8 @@ local function run(options: args.Options)
   local provenance = if options.inventoryProvenance ~= '' then inventory.readProvenance(options.inventoryProvenance) else nil
   local report = if options.archive ~= '' then inventory.fromArchive(options.archive, provenance)
     else inventory.collect(options.inventoryTree, provenance)
+  if options.inventoryHost then inventory.observeHost(report) end
+
   inventory.write(options.inventoryOutput, report)
   print(`FORGE_RUNTIME_INVENTORY elf={report.elfCount} symlinks={report.symlinkCount} installed_bytes={report.installedBytes} archive_bytes={report.archiveBytes or 0}`)
 end

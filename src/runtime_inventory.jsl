@@ -6,6 +6,7 @@ local util = require '@forge/native-util'
 local abi = require '@forge/native-abi'
 local archive = require '@forge/native-archive'
 local elf = require '@forge/runtime-elf'
+local policy = require '@forge/runtime-policy'
 
 export type Origin = { category: string, component: string?, input: string, reason: string }
 export type Selection = { path: string, origin: Origin, decision: string }
@@ -17,15 +18,17 @@ export type Entry = {
   resolved: string?, linkState: string?, elf: elf.Elf?, role: string?,
   origin: Origin?, aliases: { string }?, providers: { [string]: { string } }?,
   directConsumers: { string }?, transitiveConsumers: { string }?,
-  reachableFrom: { string }?, owner: string?, rationale: string?,
+  reachableFrom: { string }?, owner: string?, rationale: string?, validation: string?,
 }
-export type Need = { name: string, consumers: { string }, ownership: string? }
+export type Need = { name: string, consumers: { string }, ownership: string }
+export type Finding = { path: string, code: string, detail: string }
 export type Report = {
   schema: string, archiveSha256: string?, archiveBytes: number?,
   entries: { Entry }, duplicateSonames: { [string]: { string } },
   externalNeeds: { Need }, installedBytes: number, elfCount: number,
   symlinkCount: number, ceilings: { [string]: string }, provenance: Provenance?,
   graphEvidence: string, hostAvailability: { [string]: string }?,
+  declaredDynamicDependencies: { policy.Dynamic }, findings: { Finding }, features: { string },
 }
 
 local Schema = 'forge-runtime-inventory/v1'
@@ -116,6 +119,16 @@ local function collect(root: string, provenance: Provenance?, packageHash: strin
   local files: { [string]: Entry } = {}
   local named: { [string]: { string } }, sonames: { [string]: { string } } = {}, {}
   local external: { [string]: { string } } = {}
+  local findings: { Finding } = {}
+  if provenance then
+    for _, selection in provenance.selections do
+      if selection.decision == 'shadowed-conflict' then
+        table.insert(findings, { path = selection.path, code = 'conflicting-staging-input',
+          detail = selection.origin.category .. '/' .. selection.origin.input })
+      end
+    end
+  end
+
   local installedBytes = 0
   local symlinks = 0
   for _, entry in entries do
@@ -123,6 +136,12 @@ local function collect(root: string, provenance: Provenance?, packageHash: strin
     entry.origin = origins[entry.path]
     if entry.kind == 'file' then installedBytes += entry.size end
     if entry.kind == 'symlink' then symlinks += 1 end
+
+    if entry.linkState and (entry.linkState ~= 'internal' or (entry.target or ''):match('^/')) then
+      table.insert(findings, { path = entry.path, code = 'unsafe-or-unresolved-link',
+        detail = (entry.target or '') .. ' (' .. entry.linkState .. ')' })
+    end
+
     local object = observed[entry.path]
     if not object then continue end
 
@@ -130,9 +149,17 @@ local function collect(root: string, provenance: Provenance?, packageHash: strin
     entry.role = if entry.path:match('^plugins/') or entry.path:match('^lib/osgPlugins%-') then 'plugin'
       elseif not object.soname and (object.interpreter or object.type == 'EXEC') then 'executable'
       else 'library'
+    local name = entry.path:match('^lib/([^/]+)$')
+    local identity = object.soname or name or fs.fileName(entry.path) or entry.path
+    entry.owner, entry.rationale, entry.validation = policy.ownership(identity, entry.path,
+      entry.role, if entry.origin then entry.origin.category else nil)
+    if entry.owner == 'unexpected' or entry.owner == 'host' then
+      table.insert(findings, { path = entry.path, code = 'ownership-' .. entry.owner,
+        detail = entry.rationale or identity })
+    end
+
     entry.aliases, entry.directConsumers, entry.providers = {}, {}, {}
     if object.soname then add(sonames, object.soname, entry.path) end
-    local name = entry.path:match('^lib/([^/]+)$')
     if name then add(named, name, entry.path) end
   end
 
@@ -162,7 +189,12 @@ local function collect(root: string, provenance: Provenance?, packageHash: strin
   end
 
   for _, path in objects do
-    files[path].transitiveConsumers, files[path].reachableFrom = reachable(files, path)
+    local entry = files[path]
+    entry.transitiveConsumers, entry.reachableFrom = reachable(files, path)
+    if entry.role == 'library' and entry.reachableFrom and #entry.reachableFrom == 0 then
+      table.insert(findings, { path = path, code = 'no-static-root',
+        detail = 'No executable or plugin reaches this provider through candidate DT_NEEDED edges' })
+    end
   end
 
   local duplicateSonames: { [string]: { string } } = {}
@@ -171,13 +203,22 @@ local function collect(root: string, provenance: Provenance?, packageHash: strin
   end
 
   local needs: { Need } = {}
-  for name, consumers in external do table.insert(needs, { name = name, consumers = consumers }) end
+  local features = if provenance then table.clone(provenance.features) else {}
+  for name, consumers in external do
+    local owner = policy.ownership(name, '', nil, nil)
+    table.insert(needs, { name = name, consumers = consumers, ownership = owner })
+    if name == 'libvulkan.so.1' and table.find(consumers, 'openmw.x86_64')
+        and not table.find(features, 'vulkan') then table.insert(features, 'vulkan') end
+  end
+
+  table.sort(features)
   table.sort(needs, function(left: Need, right: Need): boolean return left.name < right.name end)
   return {
     schema = Schema, archiveSha256 = packageHash, archiveBytes = packageBytes,
     entries = entries, duplicateSonames = duplicateSonames, externalNeeds = needs,
     installedBytes = installedBytes, elfCount = #objects, symlinkCount = symlinks,
     ceilings = abi.ceilings, provenance = provenance, graphEvidence = GraphEvidence,
+    declaredDynamicDependencies = policy.dynamicDependencies, findings = findings, features = features,
   }
 end
 
@@ -203,6 +244,23 @@ end
 
 local function readProvenance(path: string): Provenance
   return json.decode(util.file(path)) :: Provenance
+end
+
+local function observeHost(report: Report)
+  local cache = util.checked('ldconfig', { '-p' }, nil, { LC_ALL = 'C' })
+  local available: { [string]: string } = {}
+  local relevant: { [string]: boolean } = {}
+  for _, need in report.externalNeeds do relevant[need.name] = true end
+
+  for _, entry in report.entries do
+    local identity = if entry.elf then entry.elf.soname else nil
+    if identity then relevant[identity] = true end
+  end
+
+  for name, path in cache:gmatch('%s+(%S+)%s+%([^\r\n]*x86%-64[^\r\n]*%)%s+=>%s+(%S+)') do
+    if relevant[name] and not available[name] then available[name] = path end
+  end
+  report.hostAvailability = available
 end
 
 -- Keep buffering bounded by one ELF record during JSON serialization. Publish
@@ -245,5 +303,6 @@ end
 
 return table.freeze {
   collect = collect, fromArchive = fromArchive, readProvenance = readProvenance, write = write,
+  observeHost = observeHost,
   schema = Schema, provenanceSchema = ProvenanceSchema,
 }

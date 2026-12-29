@@ -19,6 +19,7 @@ export type Options = {
   inventoryTree: string,
   inventoryOutput: string,
   inventoryProvenance: string,
+  inventoryHost: boolean,
   depsSha256: string,
   triplet: string,
   buildType: string,
@@ -93,6 +94,7 @@ local Booleans: { [string]: string } = {
   ['--no-compat'] = 'noCompat',
   ['--no-smoke'] = 'noSmoke',
   ['--with-qt'] = 'withQt',
+  ['--inventory-host'] = 'inventoryHost',
 }
 
 local function defaults(root: string): Options
@@ -114,6 +116,7 @@ local function defaults(root: string): Options
     inventoryTree = '',
     inventoryOutput = '',
     inventoryProvenance = '',
+    inventoryHost = false,
     depsSha256 = '',
     triplet = config.triplet,
     buildType = config.buildType,
@@ -186,6 +189,7 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif booleanKey == 'noCompat' then options.noCompat = true
       elseif booleanKey == 'noSmoke' then options.noSmoke = true
       elseif booleanKey == 'withQt' then options.withQt = true
+      elseif booleanKey == 'inventoryHost' then options.inventoryHost = true
       end
     elseif flag == '--cmake-arg' or flag == '--jobs' or flag == '--require-feature' then
       local value = inline

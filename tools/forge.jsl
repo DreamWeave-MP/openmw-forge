@@ -96,6 +96,7 @@ Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
   inventory = [[inventory: record file identities, ELF facts and candidate dependency edges
 Usage: forge inventory (--tree DIRECTORY | --archive FILE) --inventory-output FILE
   --inventory-provenance FILE  Include staging provenance from outside the package
+  --inventory-host             Record relevant SONAMEs in the inspection host linker cache
 ]],
   doctor = [[doctor: test the selected build environment, without installing
 Usage: forge doctor [--mode container --engine podman|docker | --mode local]
