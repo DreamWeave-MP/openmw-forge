@@ -167,10 +167,17 @@ local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
         end
       end
     end
+
+    if options.runtimeProbeSource ~= '' then
+      table.insert(exec, '-v')
+      table.insert(exec, containerVolume(options, options.runtimeProbeSource, '/runtime-probe-source', true))
+    end
+
     table.insert(exec, 'openmw-forge:alma9')
     table.insert(exec, '/usr/local/bin/openmw-forge')
     table.insert(exec, if packageOnly then '__package' else '__build')
     for _, value in flags(options, true) do table.insert(exec, value) end
+    if options.runtimeProbeSource ~= '' then addOption(exec, '--build-runtime-probes', '/runtime-probe-source') end
 
     if not packageOnly and not options.noPrepare and options.archive ~= '' then
       local archive = options.archive
@@ -228,10 +235,6 @@ local function build(options: Options): (Plan?, string?)
 
   if options.withQt and options.command ~= 'smoke' then
     return nil, '--with-qt is only valid for smoke'
-  end
-
-  if options.graphicsSmoke and (options.command ~= 'smoke' or options.distros == '') then
-    return nil, '--graphics-smoke requires smoke with --distros'
   end
 
   if options.distros ~= '' and options.command ~= 'smoke' then

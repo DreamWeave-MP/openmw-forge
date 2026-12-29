@@ -71,6 +71,7 @@ Usage: forge build (--source DIR | --repo URL --ref REF) [OPTIONS]
   --deps-sha256 HEX    Required SHA-256 for remote archives
   --no-prepare         Reuse already extracted dependencies and Qt
   --run-tests          Build and execute OpenMW GoogleTests
+  --build-runtime-probes DIR  Build optional diagnostic probes from CMake sources
   --build-dir DIR --deps-prefix DIR --output-dir DIR
   --mode container|local --engine podman|docker --jobs auto|N
 ]],
@@ -93,12 +94,17 @@ Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
   Both the .x86_64 binary and user-facing POSIX launcher must execute.
   --with-qt additionally tests available OpenMW GUI programs.
   --graphics-smoke adds rich host qualification on Debian 13 or Fedora.
+  --runtime-probe-dir DIR adds SDK-built functional probes to those images.
   Clockwork on Debian 13 always qualifies the host Radeon ICD.
 ]],
   inventory = [[inventory: record file identities, ELF facts and candidate dependency edges
 Usage: forge inventory (--tree DIRECTORY | --archive FILE) --inventory-output FILE
   --inventory-provenance FILE  Include staging provenance from outside the package
   --inventory-host             Record relevant SONAMEs in the inspection host linker cache
+  --inventory-index FILE       Write a compact artifact comparison index
+  --inventory-profile NAME     Identify the release profile for comparisons
+  --inventory-baseline FILE --inventory-baseline-sha256 HEX
+                               Compare against a verified archive index
 ]],
   doctor = [[doctor: test the selected build environment, without installing
 Usage: forge doctor [--mode container --engine podman|docker | --mode local]
@@ -150,6 +156,20 @@ options.build = absolute(options.build)
 options.deps = absolute(options.deps)
 options.output = absolute(options.output)
 options.depsOutput = absolute(options.depsOutput)
+options.runtimeProbeDir = absolute(options.runtimeProbeDir)
+options.runtimeProbeSource = absolute(options.runtimeProbeSource)
+if options.graphicsSmoke and (options.command ~= 'smoke' or options.distros == '') then
+  error('--graphics-smoke requires smoke with --distros')
+end
+
+if options.runtimeProbeDir ~= '' and not options.graphicsSmoke then
+  error('--runtime-probe-dir requires --graphics-smoke')
+end
+
+if options.runtimeProbeSource ~= '' and options.command ~= 'build' and options.command ~= 'pipeline' then
+  error('--build-runtime-probes requires build or pipeline')
+end
+
 if options.archive ~= '' and string.sub(options.archive, 1, 8) ~= 'https://' then
   local absolute, failure = fs.absolute(options.archive)
   if absolute == nil then

@@ -1,6 +1,9 @@
 --!strict
 local fs = require '@dream/fs'
+local json = require '@jess/json'
+local util = require '@forge/native-util'
 local inventory = require '@forge/runtime-inventory'
+local diff = require '@forge/runtime-diff'
 local args = require '@forge/args'
 
 local function run(options: args.Options)
@@ -11,9 +14,17 @@ local function run(options: args.Options)
   if options.inventoryOutput == '' then error('inventory requires --inventory-output FILE') end
   if options.dryRun then error('inventory does not support --dry-run') end
 
-  for _, input in { options.archive, options.inventoryProvenance } do
-    if input ~= '' and fs.sameFile(options.inventoryOutput, input) then
-      error('inventory output must be separate from its inputs')
+  if (options.inventoryBaseline == '') ~= (options.inventoryBaselineSha256 == '') then
+    error('inventory baseline must be supplied with its SHA-256')
+  end
+
+  for _, output in { options.inventoryOutput, options.inventoryIndex } do
+    if output == '' then continue end
+
+    for _, input in { options.archive, options.inventoryProvenance, options.inventoryBaseline } do
+      if input ~= '' and fs.sameFile(output, input) then
+        error('inventory output must be separate from its inputs')
+      end
     end
   end
 
@@ -22,7 +33,16 @@ local function run(options: args.Options)
     else inventory.collect(options.inventoryTree, provenance)
   if options.inventoryHost then inventory.observeHost(report) end
 
+  local profile = if options.inventoryProfile ~= '' then options.inventoryProfile else nil
+  local index = diff.index(report, profile)
+  if options.inventoryIndex ~= '' then util.write(options.inventoryIndex, json.encodeTable(index) .. '\n') end
   inventory.write(options.inventoryOutput, report)
+  if options.inventoryBaseline ~= '' then
+    local delta = diff.compare(options.inventoryBaseline, options.inventoryBaselineSha256, index)
+    util.write(options.inventoryOutput .. '.diff.json', json.encodeTable(delta) .. '\n')
+    print(`FORGE_RUNTIME_DIFF added={#delta.added} removed={#delta.removed} changed={#delta.changed} new_host={#delta.newHostRequirements} installed_bytes_delta={delta.installedBytesDelta} archive_bytes_delta={delta.archiveBytesDelta or 'unknown'}`)
+  end
+
   print(`FORGE_RUNTIME_INVENTORY elf={report.elfCount} symlinks={report.symlinkCount} installed_bytes={report.installedBytes} archive_bytes={report.archiveBytes or 0}`)
 end
 

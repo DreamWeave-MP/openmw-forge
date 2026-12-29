@@ -125,16 +125,53 @@ local function buildOnlyArgs(settings: Profile, output: string, resolvedSha: str
   return command
 end
 
-local function smokeArgs(settings: Profile, archive: string): { string }?
+local function smokeArgs(settings: Profile, archive: string, probes: string?): { string }?
   if not settings.testPolicy.packageSmoke then return nil end
-  local command = { 'smoke', '--archive', archive, '--engine', 'docker', '--distros', settings.distros }
+  local distros = settings.distros
+  if probes then
+    local selected: { [string]: boolean } = {}
+    for distro in distros:gmatch('[^,]+') do selected[distro] = true end
+
+    for _, distro in { 'ubuntu-22.04', 'debian-13', 'fedora-latest' } do
+      if not selected[distro] then distros ..= ',' .. distro end
+    end
+  end
+
+  local command = { 'smoke', '--archive', archive, '--engine', 'docker', '--distros', distros }
   if settings.testPolicy.qtSmoke then table.insert(command, '--with-qt') end
 
   if settings.features.vulkan then
     table.insert(command, '--require-feature')
     table.insert(command, 'vulkan')
   end
+
+  if probes then
+    table.insert(command, '--graphics-smoke')
+    table.insert(command, '--runtime-probe-dir')
+    table.insert(command, probes)
+  end
   return command
+end
+
+local function recordRuntimeReport(binary: string, root: string, main: string, profile: string, directory: string)
+  local path = fs.fileName(main) or ''
+  local archiveName = path:gsub('%.tar%.gz$', '')
+  local provenance = (fs.parent(main) or '') .. '/.forge-runtime/' .. archiveName .. '.provenance.json'
+  local command = { 'inventory', '--archive', main, '--inventory-profile', profile,
+    '--inventory-output', directory .. '/inventory.json', '--inventory-index', directory .. '/index.json',
+    '--inventory-provenance', provenance }
+  local baseline = process.env('FORGE_RUNTIME_BASELINE') or ''
+  local baselineHash = process.env('FORGE_RUNTIME_BASELINE_SHA256') or ''
+  if baseline ~= '' or baselineHash ~= '' then
+    if baseline == '' or baselineHash == '' then error('runtime baseline requires an index and its SHA-256') end
+    table.insert(command, '--inventory-baseline')
+    table.insert(command, baseline)
+    table.insert(command, '--inventory-baseline-sha256')
+    table.insert(command, baselineHash)
+  end
+
+  util.stream(binary, command, root)
+  print('FORGE_RUNTIME_BASELINE index_sha256=' .. util.sha256(directory .. '/index.json'))
 end
 
 local function isMainTarball(name: string): boolean
@@ -448,6 +485,11 @@ local function run(argv: { string })
     error('invalid preflight source SHA')
   end
   local command = if depsOnly then depsArgs(settings) elseif buildOnly then buildOnlyArgs(settings, output, resolvedSha) else buildArgs(settings, output)
+  local extended = not depsOnly and process.env('FORGE_EXTENDED_RUNTIME_SMOKE') == 'true'
+  if extended then
+    table.insert(command, '--build-runtime-probes')
+    table.insert(command, root .. '/tests/runtime-probes')
+  end
 
   print(`Release profile: {settings.id}`)
   print(`OpenMW source: {settings.repository} @ {settings.ref}`)
@@ -481,7 +523,11 @@ local function run(argv: { string })
   -- Run the packaged launchers inside real distribution containers; publication
   -- is disabled if this release gate fails.
 
+  local diagnostic = process.env('FORGE_RUNTIME_REPORT_DIR')
+  if diagnostic and diagnostic ~= '' then recordRuntimeReport(binary, root, main, settings.id, diagnostic) end
+
   local smoke = smokeArgs(settings, main)
+  if extended then smoke = smokeArgs(settings, main, output .. '/.forge-runtime/probes') end
   if smoke then util.stream(binary, smoke, root) end
 
   local notes = output .. '/SOURCE.txt'

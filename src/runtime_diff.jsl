@@ -1,0 +1,119 @@
+--!strict
+local json = require '@jess/json'
+local util = require '@forge/native-util'
+local inventory = require '@forge/runtime-inventory'
+local bytes = require '@dream/bytes'
+
+export type Provider = {
+  identity: string, path: string, sha256: string?, size: number,
+  abi: { [string]: string }, nonnumericNeeds: { string }, versionNeeds: { string }, owner: string?,
+}
+export type Index = {
+  schema: string, archiveSha256: string?, archiveBytes: number?, installedBytes: number,
+  elfCount: number, symlinkCount: number, providers: { Provider }, hostRequirements: { string },
+  duplicateProviders: { [string]: { string } }, profile: string?, features: { string },
+  findingCounts: { [string]: number },
+}
+
+local Schema = 'forge-runtime-index/v1'
+
+local function index(report: inventory.Report, profile: string?): Index
+  local providers: { Provider }, hostRequirements: { string } = {}, {}
+  local counts: { [string]: number } = {}
+
+  for _, entry in report.entries do
+    local object = entry.elf
+    if not object then continue end
+
+    local versions: { string } = {}
+    for _, need in object.versionNeeds do table.insert(versions, (need.provider or '') .. ':' .. need.name) end
+    table.sort(versions)
+    table.insert(providers, { identity = object.soname or entry.path, path = entry.path,
+      sha256 = entry.sha256, size = entry.size, abi = object.abiMaxima,
+      nonnumericNeeds = object.nonnumericNeeds, versionNeeds = versions, owner = entry.owner })
+  end
+
+  for _, need in report.externalNeeds do table.insert(hostRequirements, need.name) end
+  for _, finding in report.findings do counts[finding.code] = (counts[finding.code] or 0) + 1 end
+
+  return {
+    schema = Schema, archiveSha256 = report.archiveSha256, archiveBytes = report.archiveBytes,
+    installedBytes = report.installedBytes, elfCount = report.elfCount, symlinkCount = report.symlinkCount,
+    providers = providers, hostRequirements = hostRequirements, profile = profile, features = report.features,
+    duplicateProviders = report.duplicateSonames, findingCounts = counts,
+  }
+end
+
+local function key(provider: Provider): string
+  return provider.identity .. '\0' .. provider.path
+end
+
+local function map(providers: { Provider }): { [string]: Provider }
+  local result: { [string]: Provider } = {}
+  for _, provider in providers do result[key(provider)] = provider end
+  return result
+end
+
+local function difference(before: Index, after: Index)
+  if before.schema ~= Schema or after.schema ~= Schema then error('unsupported runtime index schema') end
+
+  if before.profile ~= after.profile or table.concat(before.features, ',') ~= table.concat(after.features, ',') then
+    error('runtime baseline profile or required features differ from the inspected package')
+  end
+
+  local old, current = map(before.providers), map(after.providers)
+  local added: { Provider }, removed: { Provider } = {}, {}
+  local changed: { { before: Provider, after: Provider, abiChanged: boolean } } = {}
+  local newHost, droppedHost = {}, {}
+  for _, entry in before.providers do
+    if not current[key(entry)] then table.insert(removed, entry) end
+  end
+
+  for _, entry in after.providers do
+    local previous = old[key(entry)]
+    if not previous then
+      table.insert(added, entry)
+    else
+      local abiChanged = json.encodeTable(previous.abi) ~= json.encodeTable(entry.abi)
+        or json.encodeTable(previous.nonnumericNeeds) ~= json.encodeTable(entry.nonnumericNeeds)
+        or table.concat(previous.versionNeeds, ',') ~= table.concat(entry.versionNeeds, ',')
+      if abiChanged or entry.sha256 ~= previous.sha256 or entry.owner ~= previous.owner then
+        table.insert(changed, { before = previous, after = entry, abiChanged = abiChanged })
+      end
+    end
+  end
+
+  for _, requirement in after.hostRequirements do
+    if not table.find(before.hostRequirements, requirement) then table.insert(newHost, requirement) end
+  end
+
+  for _, requirement in before.hostRequirements do
+    if not table.find(after.hostRequirements, requirement) then table.insert(droppedHost, requirement) end
+  end
+
+  return {
+    schema = 'forge-runtime-diff/v1', profile = after.profile, beforeArchiveSha256 = before.archiveSha256,
+    afterArchiveSha256 = after.archiveSha256, added = added, removed = removed, changed = changed,
+    newHostRequirements = newHost, removedHostRequirements = droppedHost,
+    duplicateProviders = after.duplicateProviders, installedBytesDelta = after.installedBytes - before.installedBytes,
+    archiveBytesDelta = if after.archiveBytes and before.archiveBytes then after.archiveBytes - before.archiveBytes else nil,
+    elfCountDelta = after.elfCount - before.elfCount, symlinkCountDelta = after.symlinkCount - before.symlinkCount,
+  }
+end
+
+local function compare(path: string, expectedSha256: string, current: Index)
+  local data = util.file(path)
+  if #expectedSha256 ~= 64 or not expectedSha256:match('^[0-9a-f]+$') then
+    error('runtime baseline requires a lowercase SHA-256')
+  end
+  local hash = bytes.hasher('sha256')
+  hash:update(buffer.fromstring(data))
+  if hash:finish() ~= expectedSha256 then error('runtime baseline SHA-256 mismatch') end
+  local baseline = json.decode(data) :: Index
+  if not baseline.archiveSha256 or #baseline.archiveSha256 ~= 64 then
+    error('runtime baseline must identify a release archive')
+  end
+  return difference(baseline, current)
+end
+
+return table.freeze { index = index, compare = compare, difference = difference }

@@ -31,6 +31,22 @@ on:
         required: false
         type: string
         default: ''
+      extended_runtime_smoke:
+        description: Run the extended distro and functional runtime matrix
+        type: boolean
+        default: false
+      runtime_baseline_run_id:
+        description: Qualified workflow run containing the same-profile runtime index
+        type: string
+        default: ''
+      runtime_baseline_attempt:
+        description: Attempt number for the qualified runtime index artifact
+        type: number
+        default: 1
+      runtime_baseline_sha256:
+        description: SHA-256 of the selected runtime index.json
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -214,6 +230,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -353,6 +370,14 @@ jobs:
       - name: Start OpenMW build and smoke timer
         id: build-timer
         run: echo "started_at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
+      - name: Retrieve the selected runtime baseline
+        if: ${{ inputs.runtime_baseline_run_id }}
+        uses: actions/download-artifact@v4
+        with:
+          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ inputs.runtime_baseline_run_id }}-${{ inputs.runtime_baseline_attempt }}
+          run-id: ${{ inputs.runtime_baseline_run_id }}
+          github-token: ${{ github.token }}
+          path: work/runtime-baseline
       - name: Build configured OpenMW, run GoogleTests, verify archive and distro launchers
         id: openmw-build
         env:
@@ -362,6 +387,10 @@ jobs:
           FORGE_INPUTS_JSON: ${{ needs.preflight.outputs.inputs_json }}
           FORGE_REQUESTED_REF: ${{ needs.preflight.outputs.requested_ref }}
           FORGE_RELEASE_PROFILE: ${{ needs.preflight.outputs.profile }}
+          FORGE_RUNTIME_REPORT_DIR: ${{ github.workspace }}/artifacts/runtime-qualification
+          FORGE_EXTENDED_RUNTIME_SMOKE: ${{ github.event_name == 'schedule' || inputs.extended_runtime_smoke == true }}
+          FORGE_RUNTIME_BASELINE: ${{ inputs.runtime_baseline_run_id && format('{0}/work/runtime-baseline/index.json', github.workspace) || '' }}
+          FORGE_RUNTIME_BASELINE_SHA256: ${{ inputs.runtime_baseline_sha256 }}
         run: set -o pipefail; jess run --trusted --package . tools/uberbranch.jsl --build-only 2>&1 | tee "$RUNNER_TEMP/forge-build.log"
       - name: Report OpenMW build capacity even on failure
         if: ${{ always() && !cancelled() && steps.openmw-build.outcome != 'skipped' }}
@@ -424,6 +453,16 @@ jobs:
             distro_failures=$(grep -c '^FORGE_SMOKE_FAILURE distro=' "$BUILD_LOG" || true)
             echo "- Per-launcher distro smoke commands: $distro_passes passed; $distro_failures failed" >> "$GITHUB_STEP_SUMMARY"
             grep -E '^(PASS (almalinux|debian|ubuntu|fedora|archlinux|opensuse|voidlinux):|FORGE_SMOKE_FAILURE distro=|PASS Clockwork Vulkan|PASS tarball smoke)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
+            if [[ -f artifacts/runtime-qualification/index.json ]]; then
+              grep -E '^FORGE_(HOST|FUNCTIONAL|RUNTIME_)' "$BUILD_LOG" > artifacts/runtime-qualification/qualification.log || true
+              echo '' >> "$GITHUB_STEP_SUMMARY"
+              echo '### Runtime dependency qualification' >> "$GITHUB_STEP_SUMMARY"
+              grep -E '^FORGE_(RUNTIME_|FUNCTIONAL)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
+              for status in pass overlap version-warning missing-symbol missing-requirement; do
+                count=$(grep -c "^FORGE_HOST status=$status " "$BUILD_LOG" || true)
+                echo "- Host $status records: $count" >> "$GITHUB_STEP_SUMMARY"
+              done
+            fi
           fi
           if [[ -n "$TOOLCHAIN_ID" ]]; then
             echo '' >> "$GITHUB_STEP_SUMMARY"
@@ -432,6 +471,14 @@ jobs:
               -e CCACHE_DIR=/cache "$TOOLCHAIN_ID" ccache --show-stats >> "$GITHUB_STEP_SUMMARY" 2>&1 \
               || echo 'ccache statistics unavailable (cache may not have been restored or Docker could not inspect it).' >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Store internal runtime qualification evidence
+        if: ${{ always() && !cancelled() && steps.openmw-build.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/runtime-qualification/
+          if-no-files-found: ignore
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: openmw-das-uberbranch-${{ needs.preflight.outputs.profile }}-candidate-${{ github.run_id }}-${{ github.run_attempt }}

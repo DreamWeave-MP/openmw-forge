@@ -799,11 +799,12 @@ util.write(build .. '/resources/one.txt', 'resource\n')
 util.write(build .. '/resources/empty.bin', '')
 util.write(build .. '/resources/three.bin', 'abc')
 util.write(deps .. '/openmw-deps/installed/x64-linux-dynamic/lib/libTest.so.1', 'test library')
-local hostLibraries = {
+local HostLibraries = {
   'libxcb-dri3.so', 'libxcb-dri3.so.0', 'libxcb-dri3.so.0.1.0',
   'libxcb-present.so', 'libxcb-present.so.0', 'libxcb-present.so.0.0.0',
 }
-for _, name in hostLibraries do
+
+for _, name in HostLibraries do
   util.write(deps .. '/openmw-deps/installed/x64-linux-dynamic/lib/' .. name, 'mock builder library')
 end
 local qtBase = deps .. '/QT/6.6.3/gcc_64'
@@ -882,7 +883,7 @@ check(fs.isFile(stage .. '/resources/one.txt'), 'missing embedded OpenMW resourc
 check(fs.isFile(stage .. '/resources/empty.bin'), 'empty resource must survive staging')
 check(fs.isFile(stage .. '/resources/three.bin'), 'short resource must survive staging')
 check(fs.lstat(stage .. '/lib/libTest.so') ~= nil, 'vcpkg shared library symlink lost')
-for _, name in hostLibraries do
+for _, name in HostLibraries do
   check(not fs.lstat(stage .. '/lib/' .. name), 'package shadows host Mesa dependency: ' .. name)
 end
 check(fs.isFile(stage .. '/plugins/platforms/libqxcb.so'), 'missing Qt plugin tree')

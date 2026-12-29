@@ -20,6 +20,10 @@ export type Options = {
   inventoryOutput: string,
   inventoryProvenance: string,
   inventoryHost: boolean,
+  inventoryIndex: string,
+  inventoryProfile: string,
+  inventoryBaseline: string,
+  inventoryBaselineSha256: string,
   depsSha256: string,
   triplet: string,
   buildType: string,
@@ -41,6 +45,8 @@ export type Options = {
   noSmoke: boolean,
   withQt: boolean,
   graphicsSmoke: boolean,
+  runtimeProbeDir: string,
+  runtimeProbeSource: string,
 }
 
 local Commands: { [string]: boolean } = {
@@ -74,6 +80,12 @@ local Switches: { [string]: string } = {
   ['--tree'] = 'inventoryTree',
   ['--inventory-output'] = 'inventoryOutput',
   ['--inventory-provenance'] = 'inventoryProvenance',
+  ['--inventory-index'] = 'inventoryIndex',
+  ['--inventory-profile'] = 'inventoryProfile',
+  ['--inventory-baseline'] = 'inventoryBaseline',
+  ['--inventory-baseline-sha256'] = 'inventoryBaselineSha256',
+  ['--runtime-probe-dir'] = 'runtimeProbeDir',
+  ['--build-runtime-probes'] = 'runtimeProbeSource',
   ['--deps-sha256'] = 'depsSha256',
   ['--triplet'] = 'triplet',
   ['--build-type'] = 'buildType',
@@ -119,6 +131,10 @@ local function defaults(root: string): Options
     inventoryOutput = '',
     inventoryProvenance = '',
     inventoryHost = false,
+    inventoryIndex = '',
+    inventoryProfile = '',
+    inventoryBaseline = '',
+    inventoryBaselineSha256 = '',
     depsSha256 = '',
     triplet = config.triplet,
     buildType = config.buildType,
@@ -140,6 +156,8 @@ local function defaults(root: string): Options
     noSmoke = false,
     withQt = false,
     graphicsSmoke = false,
+    runtimeProbeDir = '',
+    runtimeProbeSource = '',
   }
 end
 
@@ -253,6 +271,12 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif field == 'inventoryTree' then options.inventoryTree = value
       elseif field == 'inventoryOutput' then options.inventoryOutput = value
       elseif field == 'inventoryProvenance' then options.inventoryProvenance = value
+      elseif field == 'inventoryIndex' then options.inventoryIndex = value
+      elseif field == 'inventoryProfile' then options.inventoryProfile = value
+      elseif field == 'inventoryBaseline' then options.inventoryBaseline = value
+      elseif field == 'inventoryBaselineSha256' then options.inventoryBaselineSha256 = value
+      elseif field == 'runtimeProbeDir' then options.runtimeProbeDir = value
+      elseif field == 'runtimeProbeSource' then options.runtimeProbeSource = value
       elseif field == 'depsSha256' then options.depsSha256 = value
       elseif field == 'triplet' then options.triplet = value
       elseif field == 'buildType' then options.buildType = value

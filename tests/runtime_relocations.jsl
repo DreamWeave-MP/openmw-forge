@@ -4,6 +4,7 @@
 local fs = require '@dream/fs'
 local util = require '@forge/native-util'
 local host = require '@forge/runtime-host'
+local inventory = require '@forge/runtime-inventory'
 local process = require '@dream/process'
 
 local Families = {
@@ -47,11 +48,11 @@ int exercise_icd(void) {
     util.copy(root .. '/old-' .. name, packageLib .. name)
     local missing = 0
     for _, finding in findingsFor({ '-r', icd }) do
-      if finding.severity == 'missing-symbol' then
-        assert(finding.message:find(symbol, 1, true), finding.message)
-        assert(finding.provider == packageLib .. name, 'relocation must identify the selected provider')
-        missing += 1
-      end
+      if finding.severity ~= 'missing-symbol' then continue end
+
+      assert(finding.message:find(symbol, 1, true), finding.message)
+      assert(finding.provider == packageLib .. name, 'relocation must identify the selected provider')
+      missing += 1
     end
 
     assert(missing == 1, 'eager fixture must reject ' .. name)
@@ -68,6 +69,15 @@ int exercise_icd(void) {
       'corrected fixture must resolve both host providers')
   end
   print('PASS both host providers resolve after removing the incompatible files')
+
+  local sdk = root .. '/package/lib/'
+  util.copy(root .. '/' .. Families[1][1], sdk .. 'provider.so.0.0')
+  util.copy(root .. '/old-' .. Families[1][1], sdk .. 'provider.so.0.0.bak')
+  assert((fs.symlink('provider.so.0.0', sdk .. Families[1][1])))
+  local report = inventory.collect(root .. '/package')
+  assert(#report.duplicateSonames[Families[1][1]] == 2, 'backup must be detected as a second ELF provider')
+  assert(report.symlinkCount == 1 and report.elfCount == 2, 'alias must not count as a provider')
+  print('PASS inventory distinguishes ELF backups from aliases')
 end
 
 local root = util.checked('mktemp', { '-d', '-t', 'forge-relocations.XXXXXXXX' }):match('^([^\r\n]+)')

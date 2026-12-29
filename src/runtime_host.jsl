@@ -39,12 +39,17 @@ local function diagnose(output: string, consumer: string, packageLib: string?): 
 end
 
 local function command(image: string, volume: string, invocation: { string },
-  environment: { string }?): { string }
+  environment: { string }?, probeVolume: string?): { string }
   local argv = {
     'run', '--rm', '--network', 'none', '-v', volume, '-w', '/pkg',
     '-e', 'LD_LIBRARY_PATH=/pkg/lib', '-e', 'QT_PLUGIN_PATH=/pkg/plugins',
     '-e', 'LC_ALL=C',
   }
+
+  if probeVolume then
+    table.insert(argv, '-v')
+    table.insert(argv, probeVolume)
+  end
 
   for _, setting in environment or {} do
     table.insert(argv, '-e')
@@ -86,16 +91,20 @@ local function check(engine: string, image: string, volume: string, tag: string,
   return issues
 end
 
-local function lavapipe(engine: string, image: string, volume: string, tag: string): { string }
+local function lavapipeManifest(engine: string, image: string, volume: string): string?
   local listing = util.checked(engine, command(image, volume, { 'ls', '-1', '/usr/share/vulkan/icd.d' }))
-  local manifest: string? = nil
   for file in listing:gmatch('[^\r\n]+') do
-    if file == 'lvp_icd.json' or file == 'lvp_icd.x86_64.json' then manifest = file end
+    if file == 'lvp_icd.json' or file == 'lvp_icd.x86_64.json' then
+      return '/usr/share/vulkan/icd.d/' .. file
+    end
   end
+  return nil
+end
 
-  if not manifest then return { `{tag}: Lavapipe manifest missing` } end
+local function lavapipe(engine: string, image: string, volume: string, tag: string): { string }
+  local path = lavapipeManifest(engine, image, volume)
+  if not path then return { `{tag}: Lavapipe manifest missing` } end
 
-  local path = '/usr/share/vulkan/icd.d/' .. manifest
   local result = process.run(engine, command(image, volume, { 'vulkaninfo', '--summary' }, {
     'LD_BIND_NOW=1', 'VK_DRIVER_FILES=' .. path, 'VK_ICD_FILENAMES=' .. path,
     'XDG_RUNTIME_DIR=/tmp',
@@ -111,4 +120,46 @@ local function lavapipe(engine: string, image: string, volume: string, tag: stri
   return {}
 end
 
-return table.freeze { diagnose = diagnose, command = command, check = check, lavapipe = lavapipe }
+local function functional(engine: string, image: string, volume: string, probeVolume: string, tag: string): { string }
+  local manifest = lavapipeManifest(engine, image, volume)
+  if not manifest then return { `{tag}: Lavapipe manifest missing` } end
+
+  local tests: { { name: string, argv: { string }, env: { string } } } = {
+    { name = 'GLX software context', argv = { 'xvfb-run', '-a', 'glxinfo', '-B' },
+      env = { 'LIBGL_ALWAYS_SOFTWARE=1' } },
+    { name = 'Qt offscreen', argv = { '/probes/forge-probe-qt', 'offscreen' }, env = { 'QT_QPA_PLATFORM=offscreen' } },
+    { name = 'Qt XCB', argv = { 'xvfb-run', '-a', '/probes/forge-probe-qt', 'xcb' }, env = { 'QT_QPA_PLATFORM=xcb' } },
+    { name = 'Qt Wayland', argv = { '/probes/forge-probe-wayland', '/probes/forge-probe-qt', 'wayland' },
+      env = { 'QT_QPA_PLATFORM=wayland' } },
+    { name = 'SDL X11', argv = { 'xvfb-run', '-a', '/probes/forge-probe-sdl', 'x11' }, env = { 'SDL_VIDEODRIVER=x11' } },
+    { name = 'SDL Wayland', argv = { '/probes/forge-probe-wayland', '/probes/forge-probe-sdl', 'wayland' },
+      env = { 'SDL_VIDEODRIVER=wayland' } },
+    { name = 'OSG assets', argv = { '/probes/forge-probe-osg' }, env = {} },
+    { name = 'OpenAL null', argv = { '/probes/forge-probe-audio', 'null' }, env = { 'ALSOFT_DRIVERS=null' } },
+    { name = 'OpenAL ALSA', argv = { '/probes/forge-probe-audio', 'alsa' }, env = { 'ALSOFT_DRIVERS=alsa' } },
+    { name = 'Lavapipe device', argv = { '/probes/forge-probe-vulkan' },
+      env = { 'LD_BIND_NOW=1', 'VK_DRIVER_FILES=' .. manifest, 'VK_ICD_FILENAMES=' .. manifest } },
+  }
+  local issues: { string } = {}
+  for _, test in tests do
+    local result, failure = process.run(engine, command(image, volume, test.argv, test.env, probeVolume),
+      { stdout = 'capture', stderr = 'capture' })
+    if result and result.success then
+      print(`FORGE_FUNCTIONAL status=pass distro={tag} feature={test.name}\n{result.stdout or ''}`)
+      local warnings = 0
+      for line in (result.stderr or ''):gmatch('[^\r\n]+') do
+        if line:match('^Fontconfig warning:') then warnings += 1 end
+      end
+
+      if warnings > 0 then
+        print(`FORGE_FUNCTIONAL status=warning distro={tag} feature={test.name} fontconfig_warnings={warnings}`)
+      end
+    else
+      print(`FORGE_FUNCTIONAL status=fail distro={tag} feature={test.name}`)
+      table.insert(issues, `{tag}: {test.name}: {failure or ''} {if result then result.stderr or '' else ''}`)
+    end
+  end
+  return issues
+end
+
+return table.freeze { diagnose = diagnose, command = command, check = check, lavapipe = lavapipe, functional = functional }
