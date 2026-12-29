@@ -230,6 +230,10 @@ local function build(options: Options): (Plan?, string?)
     return nil, '--with-qt is only valid for smoke'
   end
 
+  if options.graphicsSmoke and (options.command ~= 'smoke' or options.distros == '') then
+    return nil, '--graphics-smoke requires smoke with --distros'
+  end
+
   if options.distros ~= '' and options.command ~= 'smoke' then
     return nil, '--distros is only valid for smoke'
   end

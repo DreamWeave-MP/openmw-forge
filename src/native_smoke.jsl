@@ -6,6 +6,7 @@ local util = require '@forge/native-util'
 local archive = require '@forge/native-archive'
 local abi = require '@forge/native-abi'
 local args = require '@forge/args'
+local host = require '@forge/runtime-host'
 
 type Options = args.Options
 
@@ -155,12 +156,12 @@ end
 -- dependency-closure preflight below catches further missing SONAMEs at once.
 -- Fully qualified: podman refuses a short name when it has no terminal to ask which registry.
 local DistroImages: { [string]: { string } } = {
-  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
+  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
   ['debian-12'] = { 'docker.io/library/debian:12', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['fedora-latest'] = { 'docker.io/library/fedora:latest', 'dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
+  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['fedora-latest'] = { 'registry.fedoraproject.org/fedora:latest', 'dnf install -y --setopt=install_weak_deps=False libglvnd-glx libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
   ['archlinux'] = { 'docker.io/library/archlinux:latest', 'pacman -Sy --noconfirm --needed libglvnd glib2 krb5 wayland', 'vulkan-icd-loader' },
   ['opensuse-tumbleweed'] = { 'docker.io/opensuse/tumbleweed', 'zypper --non-interactive install Mesa-libGL1 Mesa-libEGL1 libglib-2_0-0 krb5 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
   ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland', 'vulkan-loader' },
@@ -170,13 +171,25 @@ local function needsMesaAudit(tag: string, vulkanRuntime: boolean?): boolean
   return tag == 'debian-13' and vulkanRuntime == true
 end
 
+local GraphicsImages: { [string]: { string } } = {
+  ['debian-13'] = { '/usr/lib/x86_64-linux-gnu',
+    'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools mesa-utils libasound2t64 libpulse0 libpipewire-0.3-0t64 fontconfig fonts-dejavu-core xvfb xauth weston' },
+  ['fedora-latest'] = { '/usr/lib64',
+    'dnf install -y --setopt=install_weak_deps=False mesa-vulkan-drivers vulkan-tools glx-utils mesa-dri-drivers mesa-libEGL alsa-lib pulseaudio-libs pipewire-libs fontconfig dejavu-sans-fonts xorg-x11-server-Xvfb xorg-x11-xauth weston' },
+}
+
 local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string
   local image = DistroImages[tag]
   if not image then error('unknown smoke distro: ' .. tag) end
   local install = image[2]
   if vulkanRuntime then install ..= ' ' .. image[3] end
-  if needsMesaAudit(tag, vulkanRuntime) then install ..= ' mesa-vulkan-drivers' end
   return `FROM {image[1]}\nRUN {install}\n`
+end
+
+local function graphicsDockerfile(tag: string, minimalTag: string): string
+  local graphics = GraphicsImages[tag]
+  if not graphics then error('no graphics qualification image for ' .. tag) end
+  return `FROM {minimalTag}\nRUN {graphics[2]}\n`
 end
 
 -- Check the actual dynamic-linker closure *inside* each smoke distro before
@@ -280,7 +293,30 @@ end
 -- The Vulkan loader opens the host ICD at runtime, outside the package ELF
 -- closure. Resolve its functions too, with the same library path as OpenMW.
 local function mesaCommand(imageTag: string, volume: string): { string }
-  return closureCommand(imageTag, volume, { '-r', '/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so' }, 1, 2)
+  return host.command(imageTag, volume, { 'ldd', '-r', '/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so' })
+end
+
+local function graphicsAudit(options: Options, tag: string, stageVolume: string, minimalTag: string): { string }
+  local config = GraphicsImages[tag]
+  if not config then error('graphics qualification unavailable for ' .. tag) end
+  local dir = options.root .. '/work/forge-smoke-images/' .. tag .. '-graphics'
+  -- The rich image extends the exact minimal image whose closure already passed.
+  util.mkdir(dir)
+  util.write(dir .. '/Dockerfile', graphicsDockerfile(tag, minimalTag))
+  local imageTag = minimalTag .. '-graphics'
+  util.stream(options.engine, { 'build', '-t', imageTag, '-f', dir .. '/Dockerfile', dir })
+
+  local issues: { string } = {}
+  for _, name in { 'libvulkan_radeon.so', 'libvulkan_intel.so', 'libvulkan_lvp.so',
+    'libEGL.so.1', 'libGLX.so.0', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0', 'dri/swrast_dri.so',
+    'libasound.so.2', 'libpulse.so.0', 'libpipewire-0.3.so.0', 'libdbus-1.so.3', 'libfontconfig.so.1' } do
+    local optional = name:match('^libpulse') ~= nil or name:match('^libpipewire') ~= nil
+    for _, problem in host.check(options.engine, imageTag, stageVolume, tag,
+      config[1] .. '/' .. name, true, optional) do table.insert(issues, problem) end
+  end
+
+  for _, issue in host.lavapipe(options.engine, imageTag, stageVolume, tag) do table.insert(issues, issue) end
+  return issues
 end
 
 local function auditDistroClosure(engine: string, imageTag: string, volume: string,
@@ -449,17 +485,6 @@ local function multiSmoke(options: Options, staging: string)
     local imageTag = 'openmw-forge-smoke:' .. tag
     local problems = auditDistroClosure(options.engine, imageTag, volume, tag, entries)
     for _, problem in problems do table.insert(missing, tag .. ': ' .. problem) end
-    if needsMesaAudit(tag, vulkanRuntime) then
-      local result, failure = process.run(options.engine, mesaCommand(imageTag, volume),
-        { stdout = 'capture', stderr = 'capture' })
-      if not result then
-        table.insert(missing, `{tag}: could not start Mesa audit: {failure or 'unknown'}`)
-      else
-        local issues = closureProblems(result.stdout or '', result.stderr or '', result.code)
-        for _, issue in issues do table.insert(missing, `{tag}: Mesa RADV: {issue}`) end
-        if #issues == 0 then print(`PASS {tag}: Mesa RADV relocations`) end
-      end
-    end
   end
 
   if #missing > 0 then
@@ -495,6 +520,20 @@ local function multiSmoke(options: Options, staging: string)
 
     if count == 0 then error('no binaries available for distro smoke tests') end
   end
+
+  local graphicsProblems: { string } = {}
+  local ranGraphics = false
+  for _, tag in selected do
+    if needsMesaAudit(tag, vulkanRuntime) or (options.graphicsSmoke and GraphicsImages[tag]) then
+      ranGraphics = true
+      for _, problem in graphicsAudit(options, tag, volume, 'openmw-forge-smoke:' .. tag) do
+        table.insert(graphicsProblems, problem)
+      end
+    end
+  end
+
+  if options.graphicsSmoke and not ranGraphics then error('--graphics-smoke requires Debian 13 or Fedora in --distros') end
+  if #graphicsProblems > 0 then error('host compatibility failed:\n' .. table.concat(graphicsProblems, '\n')) end
 end
 
 local function smokeUnlocked(options: Options)
@@ -524,6 +563,7 @@ return table.freeze {
   smoke = smoke, extractPackage = archive.extractPackage, smokeBinaries = smokeBinaries,
   validateHelpResult = validateHelpResult,
   validateBoundedResult = validateBoundedResult, imageDockerfile = imageDockerfile,
+  graphicsDockerfile = graphicsDockerfile,
   runDistroCommand = runDistroCommand, smokeInvocationArgs = smokeInvocationArgs,
   closureEntries = closureEntries, closureProblems = closureProblems,
   mesaCommand = mesaCommand,

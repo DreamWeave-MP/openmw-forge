@@ -40,6 +40,7 @@ export type Options = {
   noCompat: boolean,
   noSmoke: boolean,
   withQt: boolean,
+  graphicsSmoke: boolean,
 }
 
 local Commands: { [string]: boolean } = {
@@ -94,6 +95,7 @@ local Booleans: { [string]: string } = {
   ['--no-compat'] = 'noCompat',
   ['--no-smoke'] = 'noSmoke',
   ['--with-qt'] = 'withQt',
+  ['--graphics-smoke'] = 'graphicsSmoke',
   ['--inventory-host'] = 'inventoryHost',
 }
 
@@ -137,6 +139,7 @@ local function defaults(root: string): Options
     noCompat = false,
     noSmoke = false,
     withQt = false,
+    graphicsSmoke = false,
   }
 end
 
@@ -189,6 +192,7 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif booleanKey == 'noCompat' then options.noCompat = true
       elseif booleanKey == 'noSmoke' then options.noSmoke = true
       elseif booleanKey == 'withQt' then options.withQt = true
+      elseif booleanKey == 'graphicsSmoke' then options.graphicsSmoke = true
       elseif booleanKey == 'inventoryHost' then options.inventoryHost = true
       end
     elseif flag == '--cmake-arg' or flag == '--jobs' or flag == '--require-feature' then

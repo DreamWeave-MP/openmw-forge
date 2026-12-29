@@ -20,6 +20,7 @@ local nativeArchive = require '@forge/native-archive'
 local nativeAbi = require '@forge/native-abi'
 local runtimeElf = require '@forge/runtime-elf'
 local runtimePolicy = require '@forge/runtime-policy'
+local runtimeHost = require '@forge/runtime-host'
 local runtimeStaging = require '@forge/runtime-staging'
 local nativeSmoke = require '@forge/native-smoke'
 local nativePackage = require '@forge/native-package'
@@ -192,7 +193,7 @@ suite.describe('packaged executable smoke contracts', function()
   suite.it('provides GL, EGL, GLib, GSSAPI and Wayland runtimes for graphical distro smoke tests', function()
     for _, tag in { 'almalinux-9', 'fedora-latest' } do
       local recipe = nativeSmoke.imageDockerfile(tag)
-      test.expect(recipe).toContain('mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl')
+      test.expect(recipe).toContain('libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl')
       test.expect(recipe).toContain('RUN dnf install -y ')
     end
 
@@ -247,7 +248,10 @@ suite.describe('packaged executable smoke contracts', function()
 
   suite.it('checks host Radeon driver relocations under the Clockwork library path', function()
     test.expect(releaseProfiles.clockwork.distros).toContain('debian-13')
-    test.expect(nativeSmoke.imageDockerfile('debian-13', true)).toContain('mesa-vulkan-drivers')
+    test.expect(nativeSmoke.graphicsDockerfile('debian-13', 'minimal-debian')).toContain('mesa-vulkan-drivers')
+    test.expect(nativeSmoke.graphicsDockerfile('debian-13', 'minimal-debian')).toContain('FROM minimal-debian')
+    local minimal = nativeSmoke.imageDockerfile('debian-13', true)
+    test.expect((minimal:find('mesa-vulkan-drivers', 1, true))).toBeNil()
     local base = nativeSmoke.imageDockerfile('debian-13', false)
     test.expect((string.find(base, 'mesa-vulkan-drivers', 1, true))).toBeNil()
     local command = table.concat(nativeSmoke.mesaCommand('test-image', '/stage:/pkg:ro'), ' ')
@@ -258,12 +262,25 @@ suite.describe('packaged executable smoke contracts', function()
     test.expect(errors[1]).toContain('xcb_dri3_import_syncobj_checked')
   end)
 
+  suite.it('distinguishes observed packaged providers, version warnings and fatal host requirements', function()
+    local result = runtimeHost.diagnose([[
+      libxcb-present.so.0 => /pkg/lib/libxcb-present.so.0 (0x123)
+      libexpat.so.1 => /pkg/lib/libexpat.so.1 (0x456)
+      /usr/lib/libvulkan_radeon.so: /pkg/lib/libexpat.so.1: no version information available (required by /usr/lib/libvulkan_radeon.so)
+      undefined symbol: xcb_present_pixmap_synced  (/usr/lib/libvulkan_radeon.so)
+]], '/usr/lib/libvulkan_radeon.so')
+    test.expect(result[1].severity).toBe('overlap')
+    test.expect(result[3].severity).toBe('version-warning')
+    test.expect(result[4].severity).toBe('missing-symbol')
+    test.expect(result[4].provider).toBe('/pkg/lib/libxcb-present.so.0')
+  end)
+
   suite.it('installs the AlmaLinux 9 runtime loader RPM, never the devel package', function()
     -- AlmaLinux 9's vulkan-loader RPM supplies libvulkan.so.1. The -devel package
     -- only adds headers and link stubs; a smoke image must not need it.
     local dockerfile = nativeSmoke.imageDockerfile('almalinux-9', true)
     test.expect(dockerfile).toBe('FROM docker.io/library/almalinux:9\n'
-      .. 'RUN dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
+      .. 'RUN dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
       .. 'libwayland-egl vulkan-loader\n')
     test.expect((string.find(dockerfile, 'vulkan-loader-devel', 1, true))).toBeNil()
     test.expect((string.find(dockerfile, 'mesa-vulkan-drivers', 1, true))).toBeNil()

@@ -92,6 +92,8 @@ Usage: forge verify [--deps-output DIR]
 Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
   Both the .x86_64 binary and user-facing POSIX launcher must execute.
   --with-qt additionally tests available OpenMW GUI programs.
+  --graphics-smoke adds rich host qualification on Debian 13 or Fedora.
+  Clockwork on Debian 13 always qualifies the host Radeon ICD.
 ]],
   inventory = [[inventory: record file identities, ELF facts and candidate dependency edges
 Usage: forge inventory (--tree DIRECTORY | --archive FILE) --inventory-output FILE
