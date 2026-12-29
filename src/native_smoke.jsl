@@ -156,15 +156,15 @@ end
 -- dependency-closure preflight below catches further missing SONAMEs at once.
 -- Fully qualified: podman refuses a short name when it has no terminal to ask which registry.
 local DistroImages: { [string]: { string } } = {
-  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
-  ['debian-12'] = { 'docker.io/library/debian:12', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['fedora-latest'] = { 'registry.fedoraproject.org/fedora:latest', 'dnf install -y --setopt=install_weak_deps=False libglvnd-glx libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
-  ['archlinux'] = { 'docker.io/library/archlinux:latest', 'pacman -Sy --noconfirm --needed libglvnd glib2 krb5 wayland', 'vulkan-icd-loader' },
-  ['opensuse-tumbleweed'] = { 'docker.io/opensuse/tumbleweed', 'zypper --non-interactive install Mesa-libGL1 Mesa-libEGL1 libglib-2_0-0 krb5 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland', 'vulkan-loader' },
+  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl expat', 'vulkan-loader' },
+  ['debian-12'] = { 'docker.io/library/debian:12', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1 libexpat1', 'libvulkan1' },
+  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1 libexpat1', 'libvulkan1' },
+  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1 libexpat1', 'libvulkan1' },
+  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1 libexpat1', 'libvulkan1' },
+  ['fedora-latest'] = { 'registry.fedoraproject.org/fedora:latest', 'dnf install -y --setopt=install_weak_deps=False libglvnd-glx libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl expat', 'vulkan-loader' },
+  ['archlinux'] = { 'docker.io/library/archlinux:latest', 'pacman -Sy --noconfirm --needed libglvnd glib2 krb5 wayland expat', 'vulkan-icd-loader' },
+  ['opensuse-tumbleweed'] = { 'docker.io/opensuse/tumbleweed', 'zypper --non-interactive install Mesa-libGL1 Mesa-libEGL1 libglib-2_0-0 krb5 libwayland-cursor0 libwayland-egl1 libexpat1', 'libvulkan1' },
+  ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland expat', 'vulkan-loader' },
 }
 
 local function needsMesaAudit(tag: string, vulkanRuntime: boolean?): boolean

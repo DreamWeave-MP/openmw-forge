@@ -29,9 +29,9 @@ local Rules: { Rule } = {
     validation = 'minimal ELF closure and XCB QPA' },
   { pattern = '^libxkbcommon', owner = 'compatibility-exception',
     reason = 'QtGui and XCB closure differ across minimal hosts', validation = 'XCB, Wayland and offscreen QPA' },
-  { pattern = '^libexpat%.so', owner = 'compatibility-exception',
-    reason = 'Retain pending separate Fontconfig and host Mesa version qualification',
-    validation = 'Fontconfig glyph rendering and Mesa relocation' },
+  { pattern = '^libexpat%.so', owner = 'host',
+    reason = 'Use the native provider for Mesa and the unversioned XML imports in bundled Fontconfig',
+    validation = 'five-distro Fontconfig relocations and glyph rasterization, plus Fedora RADV' },
   { pattern = '^libfontconfig%.so', owner = 'compatibility-exception',
     reason = 'QtGui requires a provider and usable host font data', validation = 'font enumeration and glyph rendering' },
   { pattern = '^libpkgconf%.so', owner = 'build-only',
@@ -162,7 +162,7 @@ local function ownership(name: string, path: string, role: string?, origin: stri
 end
 
 local function exclusion(name: string, category: string, kind: string): string?
-  if name:match('^libxcb%-dri3%.so') or name:match('^libxcb%-present%.so')
+  if name:match('^libxcb%-dri3%.so') or name:match('^libxcb%-present%.so') or name:match('^libexpat%.so')
       or (category == 'vcpkg' and (name:match('^libasound') or name:match('^libatopology'))) then
     return 'Host runtime ownership excludes this staged copy'
   end
