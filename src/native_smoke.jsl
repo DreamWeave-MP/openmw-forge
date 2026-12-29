@@ -166,11 +166,16 @@ local DistroImages: { [string]: { string } } = {
   ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland', 'vulkan-loader' },
 }
 
+local function needsMesaAudit(tag: string, vulkanRuntime: boolean?): boolean
+  return tag == 'debian-13' and vulkanRuntime == true
+end
+
 local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string
   local image = DistroImages[tag]
   if not image then error('unknown smoke distro: ' .. tag) end
   local install = image[2]
   if vulkanRuntime then install ..= ' ' .. image[3] end
+  if needsMesaAudit(tag, vulkanRuntime) then install ..= ' mesa-vulkan-drivers' end
   return `FROM {image[1]}\nRUN {install}\n`
 end
 
@@ -270,6 +275,12 @@ local function closureCommand(imageTag: string, volume: string,
 
   for index = from, last do table.insert(command, entries[index]) end
   return command
+end
+
+-- The Vulkan loader opens the host ICD at runtime, outside the package ELF
+-- closure. Resolve its functions too, with the same library path as OpenMW.
+local function mesaCommand(imageTag: string, volume: string): { string }
+  return closureCommand(imageTag, volume, { '-r', '/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so' }, 1, 2)
 end
 
 local function auditDistroClosure(engine: string, imageTag: string, volume: string,
@@ -424,10 +435,11 @@ local function multiSmoke(options: Options, staging: string)
   -- dependency set for all distros before starting any smoke executable.
   local volume = staging .. ':/pkg:ro' .. (if options.engine == 'podman' then ',z' else '')
   local entries = closureEntries(staging)
+  local vulkanRuntime = table.find(options.requiredFeatures, 'vulkan') ~= nil
   for _, tag in selected do
     local buildDir = options.root .. '/work/forge-smoke-images/' .. tag
     util.mkdir(buildDir)
-    util.write(buildDir .. '/Dockerfile', imageDockerfile(tag, table.find(options.requiredFeatures, 'vulkan') ~= nil))
+    util.write(buildDir .. '/Dockerfile', imageDockerfile(tag, vulkanRuntime))
     local imageTag = 'openmw-forge-smoke:' .. tag
     util.stream(options.engine, { 'build', '-t', imageTag, '-f', buildDir .. '/Dockerfile', buildDir })
   end
@@ -437,6 +449,17 @@ local function multiSmoke(options: Options, staging: string)
     local imageTag = 'openmw-forge-smoke:' .. tag
     local problems = auditDistroClosure(options.engine, imageTag, volume, tag, entries)
     for _, problem in problems do table.insert(missing, tag .. ': ' .. problem) end
+    if needsMesaAudit(tag, vulkanRuntime) then
+      local result, failure = process.run(options.engine, mesaCommand(imageTag, volume),
+        { stdout = 'capture', stderr = 'capture' })
+      if not result then
+        table.insert(missing, `{tag}: could not start Mesa audit: {failure or 'unknown'}`)
+      else
+        local issues = closureProblems(result.stdout or '', result.stderr or '', result.code)
+        for _, issue in issues do table.insert(missing, `{tag}: Mesa RADV: {issue}`) end
+        if #issues == 0 then print(`PASS {tag}: Mesa RADV relocations`) end
+      end
+    end
   end
 
   if #missing > 0 then
@@ -543,6 +566,7 @@ return table.freeze {
   validateBoundedResult = validateBoundedResult, imageDockerfile = imageDockerfile,
   runDistroCommand = runDistroCommand, smokeInvocationArgs = smokeInvocationArgs,
   closureEntries = closureEntries, closureProblems = closureProblems,
+  mesaCommand = mesaCommand,
   closureCommand = closureCommand, auditDistroClosure = auditDistroClosure,
   summarizeClosureFailures = summarizeClosureFailures,
 }

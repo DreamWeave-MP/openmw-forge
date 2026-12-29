@@ -93,6 +93,10 @@ parallelism with an integer.
 3. Produce matching runtime and debug archives and audit packaged ELF/ABI and
    dependency closure.
 4. Execute package/launcher smoke tests on AlmaLinux 9 and Ubuntu 24.04.
+   Clockwork also runs on Debian 13. Before launch, Forge runs `ldd -r` on
+   Debian's Mesa Radeon Vulkan driver with the archive's library path active.
+   This catches incompatible bundled libraries without GPU access. Recheck with
+   `./openmw-forge-linux-x64 smoke --archive FILE --distros debian-13 --require-feature vulkan --with-qt`.
    These test binary and package viability; **there is no renderer startup,
    frame-rate, Lavapipe, example-suite, or Vulkan capture test**.
 5. Upload the candidate with `SOURCE.txt`, `PROVENANCE.json`, and `SHA256SUMS`;

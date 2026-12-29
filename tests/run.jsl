@@ -178,6 +178,19 @@ suite.describe('packaged executable smoke contracts', function()
     test.expect(nativePackage.VulkanRuntimePolicy).toContain('vendor driver/ICD')
   end)
 
+  suite.it('checks host Radeon driver relocations under the Clockwork library path', function()
+    test.expect(releaseProfiles.clockwork.distros).toContain('debian-13')
+    test.expect(nativeSmoke.imageDockerfile('debian-13', true)).toContain('mesa-vulkan-drivers')
+    local base = nativeSmoke.imageDockerfile('debian-13', false)
+    test.expect((string.find(base, 'mesa-vulkan-drivers', 1, true))).toBeNil()
+    local command = table.concat(nativeSmoke.mesaCommand('test-image', '/stage:/pkg:ro'), ' ')
+    test.expect(command).toContain('LD_LIBRARY_PATH=/pkg/lib')
+    test.expect(command).toContain('ldd -r /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so')
+    local errors = nativeSmoke.closureProblems('undefined symbol: xcb_dri3_import_syncobj_checked', '', 0)
+    test.expect(#errors).toBe(1)
+    test.expect(errors[1]).toContain('xcb_dri3_import_syncobj_checked')
+  end)
+
   suite.it('installs the AlmaLinux 9 runtime loader RPM, never the devel package', function()
     -- AlmaLinux 9's vulkan-loader RPM supplies libvulkan.so.1. The -devel package
     -- only adds headers and link stubs; a smoke image must not need it.
