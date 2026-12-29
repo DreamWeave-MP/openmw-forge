@@ -82,6 +82,8 @@ local function addLibraries(source: string, target: string, matcher: (string) ->
   if not fs.isDir(source) then return end
 
   for _, name in util.list(source) do
+    -- Mesa loads these by SONAME. EL9 copies shadow newer host syncobj APIs.
+    if name:match('^libxcb%-dri3%.so') or name:match('^libxcb%-present%.so') then continue end
     if not matcher(name) then continue end
 
     local from = source .. '/' .. name
