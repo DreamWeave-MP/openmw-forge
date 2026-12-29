@@ -85,14 +85,15 @@ local function addLibraries(log: { Selection }, source: string, stage: string, o
     if not stat then error('runtime input disappeared: ' .. path) end
 
     local input = origin.input .. '/' .. name
-    local component = if sdkOwners then sdkOwners[input] elseif owners then owners[name] else origin.component
+    local component = (if sdkOwners then sdkOwners[input] elseif owners then owners[name] else nil) or origin.component
     local selection: Origin = { category = origin.category, input = input, component = component,
       reason = origin.reason }
 
-    if policy.excluded(name, origin.category) then
+    local exclusion = policy.exclusion(name, origin.category, stat.kind)
+    if exclusion then
       record(log, path, {
         category = selection.category, input = input, component = component,
-        reason = 'Host runtime ownership excludes this staged copy',
+        reason = exclusion,
       }, 'excluded')
     elseif fs.lstat(to) then
       record(log, path, selection, if sameProvider(from, to, stat.kind)

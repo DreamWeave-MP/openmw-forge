@@ -46,7 +46,7 @@ local function recordPaths(root: string): ({ Entry }, { string })
     local stat = fs.lstat(full)
     if not stat then error('runtime path disappeared: ' .. path) end
     local kind = walk.kinds[index]
-    local entry: Entry = { path = path, kind = kind, size = stat.size }
+    local entry: Entry = { path = path, kind = kind, size = if kind == 'dir' then 0 else stat.size }
     if kind == 'file' then
       entry.sha256 = util.sha256(full)
       if abi.isElf(full) then table.insert(objects, path) end

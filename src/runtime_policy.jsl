@@ -92,7 +92,9 @@ local DynamicDependencies: { Dynamic } = {
 }
 
 local function isLibraryFilename(name: string): boolean
-  return name:match('^.+%.so$') ~= nil or name:match('^.+%.so%.%d[%d.]*$') ~= nil
+  if name:match('^.+%.so$') then return true end
+  local version = name:match('^.+%.so%.(%d[%d.]*)$')
+  return version ~= nil and not version:find('..', 1, true) and version:sub(-1) ~= '.'
 end
 
 local function reviewedRoot(path: string, role: string?): boolean
@@ -159,13 +161,21 @@ local function ownership(name: string, path: string, role: string?, origin: stri
   return 'unclassified', 'Provider ownership requires staging provenance or review', 'inspect candidate graph'
 end
 
-local function excluded(name: string, category: string): boolean
-  return name:match('^libxcb%-dri3%.so') ~= nil or name:match('^libxcb%-present%.so') ~= nil
-    or (category == 'vcpkg' and (name:match('^libasound') ~= nil or name:match('^libatopology') ~= nil))
+local function exclusion(name: string, category: string, kind: string): string?
+  if name:match('^libxcb%-dri3%.so') or name:match('^libxcb%-present%.so')
+      or (category == 'vcpkg' and (name:match('^libasound') or name:match('^libatopology'))) then
+    return 'Host runtime ownership excludes this staged copy'
+  end
+
+  local expected = if kind == 'dir' then name:match('^osgPlugins%-') ~= nil else isLibraryFilename(name)
+  if not expected then
+    return 'Excluded incidental name outside the ELF runtime filename and plugin layouts'
+  end
+  return nil
 end
 
 return table.freeze {
   applications = Applications, qtPluginDirectories = QtPluginDirectories,
   dynamicDependencies = table.freeze(DynamicDependencies), reviewedRoot = reviewedRoot,
-  ownership = ownership, excluded = excluded, isLibraryFilename = isLibraryFilename,
+  ownership = ownership, exclusion = exclusion, isLibraryFilename = isLibraryFilename,
 }

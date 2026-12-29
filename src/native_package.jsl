@@ -13,6 +13,7 @@ local args = require '@forge/args'
 local inventory = require '@forge/runtime-inventory'
 local policy = require '@forge/runtime-policy'
 local staging = require '@forge/runtime-staging'
+local archiveSafety = require '@forge/native-archive'
 
 type Options = args.Options
 type Selection = inventory.Selection
@@ -262,6 +263,7 @@ local function package(options: Options)
 
   if options.stageOnly then print('Staged OpenMW package at ' .. stage) return end
 
+  archiveSafety.validateExtractedLinks(stage)
   if options.buildType ~= 'Debug' then
     util.mkdir(debugRoot)
     splitDebug(stage, debugRoot)
