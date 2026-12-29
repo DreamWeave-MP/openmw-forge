@@ -1,0 +1,101 @@
+--!strict
+local util = require '@forge/native-util'
+local abi = require '@forge/native-abi'
+
+export type Symbol = {
+  name: string, binding: string, visibility: string, kind: string,
+  version: string?, versionIndex: number?, defaultVersion: boolean?,
+}
+export type Elf = {
+  class: string, machine: string, type: string, encoding: string,
+  buildId: string?, interpreter: string?, soname: string?, rpath: string?, runpath: string?,
+  needed: { string }, imports: { Symbol }, exports: { Symbol }, definitions: { string },
+  versionNeeds: { abi.VersionNeed }, abiMaxima: { [string]: string },
+  nonnumericNeeds: { string }, abiViolations: { string },
+}
+
+local BatchSize = 16
+
+local function parseSymbol(line: string): (Symbol?, boolean)
+  local kind, binding, visibility, index, token, suffix = line:match(
+    '^%s*%d+:%s+%x+%s+%S+%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s*(.*)$')
+  if not token or not kind or not binding or not visibility or not suffix then return nil, false end
+
+  local name, separator, version = token:match('^([^@]+)(@@?)([^@]+)$')
+  return {
+    name = name or token, binding = binding, visibility = visibility, kind = kind,
+    version = version, versionIndex = tonumber(suffix:match('^%((%d+)%)') or ''),
+    defaultVersion = if version then separator == '@@' else nil,
+  }, index == 'UND'
+end
+
+local function parse(info: string): Elf
+  local needs = abi.versionNeeds(info)
+  local maxima, nonnumeric, violations = abi.analyzeNeeds(needs)
+  local elf: Elf = {
+    class = info:match('\n%s*Class:%s*(%S+)') or '',
+    machine = info:match('\n%s*Machine:%s*([^\n]+)') or '',
+    type = info:match('\n%s*Type:%s*(%S+)') or '',
+    encoding = info:match('\n%s*Data:%s*([^\n]+)') or '',
+    buildId = info:match('Build ID: (%x+)'),
+    interpreter = info:match('%[Requesting program interpreter:%s*([^%]]+)%]'),
+    soname = info:match('%(SONAME%)%s+[^\n]- %[(.-)%]'),
+    rpath = info:match('%(RPATH%)%s+[^\n]- %[(.-)%]'),
+    runpath = info:match('%(RUNPATH%)%s+[^\n]- %[(.-)%]'),
+    needed = {}, imports = {}, exports = {}, definitions = {}, versionNeeds = needs,
+    abiMaxima = maxima, nonnumericNeeds = nonnumeric, abiViolations = violations,
+  }
+  local inSymbols = false
+  local inDefinitions = false
+
+  for line in info:gmatch('[^\n]+') do
+    if line:match('^Symbol table') then
+      inSymbols = line:match([[^Symbol table '%.dynsym']]) ~= nil
+    elseif line:match('^Version .* section') then
+      inSymbols = false
+      inDefinitions = line:match('^Version definition section') ~= nil
+    elseif inSymbols then
+      local symbol, undefined = parseSymbol(line)
+      if symbol then table.insert(if undefined then elf.imports else elf.exports, symbol) end
+    elseif inDefinitions then
+      local definition = line:match('Index:%s*%d+.-Name:%s*(%S+)')
+      if definition then table.insert(elf.definitions, definition) end
+    else
+      local needed = line:match('%(NEEDED%)%s+.-%[([^%]]+)%]')
+      if needed then table.insert(elf.needed, needed) end
+    end
+  end
+
+  if elf.class == '' or elf.machine == '' or elf.type == '' then error('incomplete readelf header') end
+  return elf
+end
+
+-- Use readelf's file headers to associate sections with the original operands.
+-- No DSO is opened by the dynamic loader.
+local function inspect(root: string, paths: { string }): { [string]: Elf }
+  local result: { [string]: Elf } = {}
+  for first = 1, #paths, BatchSize do
+    local last = math.min(#paths, first + BatchSize - 1)
+    local argv = { '-W', '-h', '-l', '-d', '-n', '-V', '--dyn-syms', '--' }
+    for index = first, last do table.insert(argv, './' .. paths[index]) end
+    local output = util.checked('readelf', argv, root, { LC_ALL = 'C' })
+    if first == last then
+      result[paths[first]] = parse('\n' .. output)
+      continue
+    end
+
+    local cursor = 1
+    for index = first, last do
+      local header = '\nFile: ./' .. paths[index] .. '\n'
+      local start, stop = output:find(header, cursor, true)
+      if not start or not stop then error('missing readelf output for ' .. paths[index]) end
+
+      local nextFile = output:find('\nFile: ', stop + 1, true)
+      result[paths[index]] = parse(output:sub(stop, if nextFile then nextFile - 1 else #output))
+      cursor = nextFile or #output + 1
+    end
+  end
+  return result
+end
+
+return table.freeze { inspect = inspect, parse = parse }

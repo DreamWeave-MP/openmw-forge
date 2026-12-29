@@ -1,0 +1,13 @@
+# Linux runtime engineering progress
+
+Started from Forge `cd19f542`, the same revision as the December audit. The audit and its review archive are preserved in the original checkout. Implementation is in a local worktree on `runtime-dependency-engineering`.
+
+| Work | Status and evidence |
+| --- | --- |
+| Runtime inventory | ELF parsing, archive/tree inputs, deterministic dependency candidates and an unversioned-symbol fixture are implemented. The local OpenGL tree took 7.31 s and 293,772 KiB peak RSS for 268 ELF files, 348 links and 37,217,204 bytes of JSON. Streaming JSON by entry cut peak RSS from 752,872 KiB in the first implementation. |
+| Staging provenance and ownership | In progress. Initial policy evaluation will report on the existing distribution before enforcing any removals. |
+| Minimal and graphics qualification | Pending. The existing Debian 13 RADV gate is still present. |
+| Expat, Fontconfig and feature coverage | Pending independent runtime experiments. The audit showed a warning and a compatibility risk, with no approved removal. |
+| Packaging, CI and documentation | Pending qualification and implementation in separate commits. |
+
+The available OpenGL package is a local proxy. Forge did not have a published mainline profile at the audit snapshot. A fresh release build or hardware test needs separate evidence before its results can be reported as verified.

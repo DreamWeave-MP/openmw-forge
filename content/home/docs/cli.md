@@ -35,6 +35,7 @@ mutation. Never combine `--source` and `--repo`.
 - `build`: compile and package from existing dependency archives or prepared roots.
 - `package`: repackage an already compiled build tree.
 - `verify`: verify a dependency export and its ABI.
+- `inventory` inspects an extracted runtime tree or a release tarball without executing it.
 - `smoke`: check archive safety, ABI, **actual packaged POSIX launchers** and
   ELF binaries; use `--distros almalinux-9,ubuntu-24.04` to test both.
 - `doctor`: check a working container engine or a native AlmaLinux 9 host.
@@ -53,3 +54,15 @@ Full cold builds require substantial disk, network and CPU resources. For
 repeated builds, the image holds the SHA-512-verified Autoconf 2.72 toolchain
 and Forge reuses matching content-derived image tags, while vcpkg downloads and
 binary caches persist on the build host.
+
+## Inspect a runtime package
+
+```sh
+./forge inventory --archive openmw-Linux-64Bit.tar.gz --inventory-output inventory.json
+./forge inventory --tree /path/to/extracted/openmw --inventory-output tree-inventory.json
+```
+
+Use a diagnostic output path outside the package tree. The report includes SHA-256 file digests,
+symlink targets, ELF headers, dynamic symbol bindings and version requirements. The dependency
+graph records candidates from package paths. Actual provider selection is observed separately by
+`smoke` in the target environment.

@@ -1,0 +1,27 @@
+--!strict
+local fs = require '@dream/fs'
+local inventory = require '@forge/runtime-inventory'
+local args = require '@forge/args'
+
+local function run(options: args.Options)
+  if (options.archive == '') == (options.inventoryTree == '') then
+    error('inventory needs exactly one of --archive FILE or --tree DIRECTORY')
+  end
+
+  if options.inventoryOutput == '' then error('inventory requires --inventory-output FILE') end
+  if options.dryRun then error('inventory does not support --dry-run') end
+
+  for _, input in { options.archive, options.inventoryProvenance } do
+    if input ~= '' and fs.sameFile(options.inventoryOutput, input) then
+      error('inventory output must be separate from its inputs')
+    end
+  end
+
+  local provenance = if options.inventoryProvenance ~= '' then inventory.readProvenance(options.inventoryProvenance) else nil
+  local report = if options.archive ~= '' then inventory.fromArchive(options.archive, provenance)
+    else inventory.collect(options.inventoryTree, provenance)
+  inventory.write(options.inventoryOutput, report)
+  print(`FORGE_RUNTIME_INVENTORY elf={report.elfCount} symlinks={report.symlinkCount} installed_bytes={report.installedBytes} archive_bytes={report.archiveBytes or 0}`)
+end
+
+return table.freeze { run = run }

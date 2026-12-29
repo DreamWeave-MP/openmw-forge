@@ -5,6 +5,7 @@ local process = require '@dream/process'
 local args = require '@forge/args'
 local planning = require '@forge/plan'
 local executor = require '@forge/execute'
+local runtime = require '@forge/runtime-command'
 
 local Help = [[
 OpenMW Forge — standalone Jess-native AlmaLinux 9 build tool
@@ -17,6 +18,7 @@ Commands:
   package    Assemble package from an existing build tree
   verify     Validate an existing dependency export and ABI
   smoke      Smoke test an OpenMW .tar.gz archive
+  inventory  Inspect a package tree or release archive without running it
   doctor     Check local prerequisites (no installation)
   help       Print this help
 
@@ -91,6 +93,10 @@ Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
   Both the .x86_64 binary and user-facing POSIX launcher must execute.
   --with-qt additionally tests available OpenMW GUI programs.
 ]],
+  inventory = [[inventory: record file identities, ELF facts and candidate dependency edges
+Usage: forge inventory (--tree DIRECTORY | --archive FILE) --inventory-output FILE
+  --inventory-provenance FILE  Include staging provenance from outside the package
+]],
   doctor = [[doctor: test the selected build environment, without installing
 Usage: forge doctor [--mode container --engine podman|docker | --mode local]
   Local builds require AlmaLinux 9. Container builds require a working engine.
@@ -114,6 +120,11 @@ end
 
 if options.command == 'version' then
   print('OpenMW Forge 0.1.0 | Jess native | AlmaLinux 9')
+  return
+end
+
+if options.command == 'inventory' then
+  runtime.run(options)
   return
 end
 

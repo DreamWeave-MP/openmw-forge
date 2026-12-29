@@ -18,6 +18,7 @@ local nativeFeatureGate = require '@forge/native-feature-gate'
 local nativeQt = require '@forge/native-qt'
 local nativeArchive = require '@forge/native-archive'
 local nativeAbi = require '@forge/native-abi'
+local runtimeElf = require '@forge/runtime-elf'
 local nativeSmoke = require '@forge/native-smoke'
 local nativePackage = require '@forge/native-package'
 local sdkCache = require '@forge/native-sdk-cache'
@@ -29,6 +30,45 @@ local uber = require '@forge/uberbranch'
 local uberConfig = require '@forge/uberbranch-config'
 local releaseProfiles = require '@forge/release-profiles'
 local suite = test.new()
+
+suite.describe('runtime ELF records', function()
+  suite.it('distinguishes unversioned imports, weak imports, default aliases and hidden exports', function()
+    local object = runtimeElf.parse([[
+ELF Header:
+  Class: ELF64
+  Machine: Advanced Micro Devices X86-64
+  Type: DYN (Shared object file)
+  Data: little endian
+  0 (SONAME) Library soname: [libconsumer.so.0]
+  0 (NEEDED) Shared library: [libxcb-dri3.so.0]
+  0 (RUNPATH) Library runpath: [$ORIGIN]
+Symbol table '.dynsym' contains 6 entries:
+  0: 0 0 NOTYPE LOCAL DEFAULT UND
+  1: 0 0 FUNC GLOBAL DEFAULT UND xcb_dri3_import_syncobj_checked
+  2: 0 0 FUNC WEAK DEFAULT UND hook@GLIBC_2.34 (4)
+  3: 1 4 FUNC GLOBAL DEFAULT 1 api@@VER_2
+  4: 1 4 FUNC GLOBAL DEFAULT 1 api@VER_1
+  5: 1 4 FUNC GLOBAL HIDDEN 1 internal
+Version needs section .gnu.version_r contains 1 entry:
+  File: libc.so.6
+  Name: GLIBC_2.34 Flags: none Version: 4
+  Name: GLIBC_ABI_DT_RELR Flags: none Version: 5
+]])
+    test.expect(object.soname).toBe('libconsumer.so.0')
+    test.expect(object.needed).toEqual({ 'libxcb-dri3.so.0' })
+    test.expect(object.runpath).toBe('$ORIGIN')
+    test.expect(object.imports[1].name).toBe('xcb_dri3_import_syncobj_checked')
+    test.expect(object.imports[1].version).toBeNil()
+    test.expect(object.imports[2].binding).toBe('WEAK')
+    test.expect(object.imports[2].versionIndex).toBe(4)
+    test.expect(object.exports[1].defaultVersion).toBeTruthy()
+    test.expect(object.exports[2].defaultVersion).toBeFalsy()
+    test.expect(object.exports[3].visibility).toBe('HIDDEN')
+    test.expect(object.abiMaxima.GLIBC).toBe('2.34')
+    test.expect(object.nonnumericNeeds).toEqual({ 'GLIBC_ABI_DT_RELR' })
+    test.expect(object.versionNeeds[1].provider).toBe('libc.so.6')
+  end)
+end)
 
 suite.describe('Das UberBranch source selection and qualification policy', function()
   suite.it('schedules Clockwork and uses one workflow for both source profiles', function()
