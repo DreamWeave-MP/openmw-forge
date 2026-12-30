@@ -16,6 +16,7 @@ Commands:
   build      Prepare, configure, compile, test (optional) and package OpenMW
   pipeline   Build dependencies, then OpenMW, from one invocation
   package    Assemble package from an existing build tree
+  probes     Build the runtime smoke probes against an extracted SDK
   verify     Validate an existing dependency export and ABI
   smoke      Smoke test an OpenMW .tar.gz archive
   inventory  Inspect a package tree or release archive without running it
@@ -71,7 +72,6 @@ Usage: forge build (--source DIR | --repo URL --ref REF) [OPTIONS]
   --deps-sha256 HEX    Required SHA-256 for remote archives
   --no-prepare         Reuse already extracted dependencies and Qt
   --run-tests          Build and execute OpenMW GoogleTests
-  --build-runtime-probes DIR  Build optional diagnostic probes from CMake sources
   --build-dir DIR --deps-prefix DIR --output-dir DIR
   --mode container|local --engine podman|docker --jobs auto|N
 ]],
@@ -88,6 +88,11 @@ Usage: forge package --source DIR --build-dir DIR --deps-prefix DIR [OPTIONS]
 ]],
   verify = [[verify: validate an existing vcpkg dependency export and ABI
 Usage: forge verify [--deps-output DIR]
+]],
+  probes = [[probes: compile the runtime smoke probes with the OpenMW SDK
+Usage: forge probes --source DIR --output-dir DIR [--deps-prefix DIR] [OPTIONS]
+  Needs the SDK and Qt an earlier build extracted under --deps-prefix.
+  Pass the output directory to smoke with --runtime-probe-dir.
 ]],
   smoke = [[smoke: validate archive safety, ELF ABI and packaged entry points
 Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
@@ -157,17 +162,12 @@ options.deps = absolute(options.deps)
 options.output = absolute(options.output)
 options.depsOutput = absolute(options.depsOutput)
 options.runtimeProbeDir = absolute(options.runtimeProbeDir)
-options.runtimeProbeSource = absolute(options.runtimeProbeSource)
 if options.graphicsSmoke and (options.command ~= 'smoke' or options.distros == '') then
   error('--graphics-smoke requires smoke with --distros')
 end
 
 if options.runtimeProbeDir ~= '' and not options.graphicsSmoke then
   error('--runtime-probe-dir requires --graphics-smoke')
-end
-
-if options.runtimeProbeSource ~= '' and options.command ~= 'build' and options.command ~= 'pipeline' then
-  error('--build-runtime-probes requires build or pipeline')
 end
 
 if options.archive ~= '' and string.sub(options.archive, 1, 8) ~= 'https://' then

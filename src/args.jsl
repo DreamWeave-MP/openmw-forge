@@ -46,7 +46,6 @@ export type Options = {
   withQt: boolean,
   graphicsSmoke: boolean,
   runtimeProbeDir: string,
-  runtimeProbeSource: string,
 }
 
 local Commands: { [string]: boolean } = {
@@ -54,13 +53,14 @@ local Commands: { [string]: boolean } = {
   build = true,
   pipeline = true,
   package = true,
+  probes = true,
   verify = true,
   smoke = true,
   inventory = true,
   doctor = true,
   help = true,
   version = true,
-  __deps = true, __build = true, __package = true, __verify = true, __smoke = true,
+  __deps = true, __build = true, __package = true, __probes = true, __verify = true, __smoke = true,
 }
 
 local Switches: { [string]: string } = {
@@ -85,7 +85,6 @@ local Switches: { [string]: string } = {
   ['--inventory-baseline'] = 'inventoryBaseline',
   ['--inventory-baseline-sha256'] = 'inventoryBaselineSha256',
   ['--runtime-probe-dir'] = 'runtimeProbeDir',
-  ['--build-runtime-probes'] = 'runtimeProbeSource',
   ['--deps-sha256'] = 'depsSha256',
   ['--triplet'] = 'triplet',
   ['--build-type'] = 'buildType',
@@ -157,7 +156,6 @@ local function defaults(root: string): Options
     withQt = false,
     graphicsSmoke = false,
     runtimeProbeDir = '',
-    runtimeProbeSource = '',
   }
 end
 
@@ -276,7 +274,6 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif field == 'inventoryBaseline' then options.inventoryBaseline = value
       elseif field == 'inventoryBaselineSha256' then options.inventoryBaselineSha256 = value
       elseif field == 'runtimeProbeDir' then options.runtimeProbeDir = value
-      elseif field == 'runtimeProbeSource' then options.runtimeProbeSource = value
       elseif field == 'depsSha256' then options.depsSha256 = value
       elseif field == 'triplet' then options.triplet = value
       elseif field == 'buildType' then options.buildType = value

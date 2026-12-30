@@ -43,15 +43,21 @@ Set repository variable `JESS_RELEASE_TAG` to a Jess development release contain
 
 ## Runtime qualification artifacts
 
-The release build uploads a runtime inventory, an index and the qualification
+Every build that produces a release candidate also starts the
+`runtime-qualification` job. It runs beside publication, so a broken rolling
+distro image can't hold a release back, but a failure still marks the workflow
+run as failed. The checks that do block a release stay in the build job: the
+minimal distro smoke, and for Clockwork the Debian 13 Mesa Radeon relocation
+check.
+
+The job uploads a runtime inventory, an index and the qualification
 log under its profile, workflow run and attempt. Use a successfully qualified
 run from the same profile when setting `runtime_baseline_run_id`,
 `runtime_baseline_attempt` and `runtime_baseline_sha256` on a manual run.
 The summary prints the SHA-256 of the index. A comparison verifies that digest
 and the profile's feature set before writing a difference report.
 
-Scheduled builds that pass preflight use the extended runtime matrix. A manual
-build can opt in with `extended_runtime_smoke`. Minimal images qualify
+Minimal images qualify
 application dependency closure and launchers first. Debian 13 and Fedora
 graphics images then exercise host providers and feature probes. See
 [Linux runtime dependencies](@/home/docs/runtime-dependencies.md).

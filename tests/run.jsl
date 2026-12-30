@@ -133,6 +133,32 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(fs.isFile(root .. '/.github/workflows/clockwork-qualification.yml')).toBeFalsy()
   end)
 
+  suite.it('qualifies every build automatically without holding back its release', function()
+    local root = fs.cwd() or ''
+    local workflow = util.file(root .. '/.github/workflows/das-uberbranch.yml')
+    local jobStart = workflow:find('\n  runtime-qualification:\n', 1, true)
+    local publishStart = workflow:find('\n  publish:\n', 1, true)
+    if not jobStart or not publishStart then error('workflow is missing a runtime or publish job') end
+
+    local job = workflow:sub(jobStart, publishStart)
+    test.expect(job).toContain('needs: [preflight, build]')
+    test.expect(job).toContain("if: ${{ !cancelled() && needs.build.result == 'success' }}")
+    test.expect(job).toContain('--qualify-artifacts "$PWD/dist"')
+    test.expect((workflow:find('extended_runtime_smoke', 1, true))).toBeNil()
+
+    local publish = workflow:sub(publishStart)
+    test.expect(publish).toContain('needs: [preflight, recover-candidate, build]')
+    test.expect((publish:find('runtime-qualification', 1, true))).toBeNil()
+
+    -- Nothing after the stored candidate may fail the job publication needs.
+    local stored = workflow:find('-candidate-${{ github.run_id }}-${{ github.run_attempt }}\n          path: artifacts/', 1, true)
+    if not stored then error('workflow no longer stores the build candidate') end
+    local _, steps = workflow:sub(stored, jobStart):gsub('\n      %- name:', '')
+    local _, tolerated = workflow:sub(stored, jobStart):gsub('\n        continue%-on%-error: true', '')
+    test.expect(steps).toBe(2)
+    test.expect(tolerated).toBe(steps)
+  end)
+
   suite.it('requires compiled features and package verification, not rendered frames', function()
     local root = fs.cwd() or ''
     local orchestrator = util.file(root .. '/src/uberbranch.jsl')
@@ -633,6 +659,18 @@ suite.describe('shell-free execution planning', function()
     local expected = Root .. '/work/cache/ccache'
     test.expect(has(result.directories, expected)).toBeTruthy()
     test.expect(has(result.steps[2].args, expected .. ':/forge/work/ccache')).toBeTruthy()
+  end)
+
+  suite.it('builds runtime probes in the SDK container without compiling or packaging OpenMW', function()
+    local result = plan({ 'probes', '--engine', 'docker', '--source', Source, '--output-dir', '/tmp/probes' })
+    local command = result.steps[#result.steps].args
+    test.expect(has(command, '__probes')).toBeTruthy()
+    test.expect(has(command, Source .. ':/src:ro')).toBeTruthy()
+    test.expect(has(command, '/tmp/probes:/out')).toBeTruthy()
+    test.expect(has(command, '--deps-archive')).toBeFalsy()
+    test.expect(has(command, Root .. '/work/cache/ccache:/forge/work/ccache')).toBeFalsy()
+    fails({ 'probes' }, '--source or --repo is required')
+    fails({ 'probes', '--repo', 'https://example.invalid/openmw.git' }, '--repo requires')
   end)
 
   suite.it('never mounts a compiler cache when ccache is explicitly disabled', function()
@@ -1340,6 +1378,15 @@ suite.describe('scheduled das-uberbranch release contract', function()
 
     local clockwork = uber.profile('clockwork')
     local clockworkSmoke = uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz')
+    -- The release gate keeps the driver check that catches the bundled XCB failure.
+    test.expect(table.concat(clockworkSmoke or {}, ' ')).toContain('debian-13')
+    test.expect(has(clockworkSmoke or {}, '--graphics-smoke')).toBeFalsy()
+    local extended = uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz', true) or {}
+    test.expect(has(extended, '--graphics-smoke')).toBeTruthy()
+    test.expect(has(extended, '--runtime-probe-dir')).toBeFalsy()
+    test.expect(has(extended, 'almalinux-9,ubuntu-24.04,debian-13,ubuntu-22.04,fedora-latest')).toBeTruthy()
+    test.expect(has(uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz', true, '/tmp/probes') or {}, '/tmp/probes'))
+      .toBeTruthy()
     test.expect(has(clockworkSmoke or {}, '--require-feature')).toBeTruthy()
     test.expect(has(clockworkSmoke or {}, 'vulkan')).toBeTruthy()
   end)

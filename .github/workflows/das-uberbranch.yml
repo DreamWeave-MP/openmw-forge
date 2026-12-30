@@ -31,10 +31,6 @@ on:
         required: false
         type: string
         default: ''
-      extended_runtime_smoke:
-        description: Run the extended distro and functional runtime matrix
-        type: boolean
-        default: false
       runtime_baseline_run_id:
         description: Qualified workflow run containing the same-profile runtime index
         type: string
@@ -230,7 +226,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -370,14 +365,6 @@ jobs:
       - name: Start OpenMW build and smoke timer
         id: build-timer
         run: echo "started_at=$(date -u +%s)" >> "$GITHUB_OUTPUT"
-      - name: Retrieve the selected runtime baseline
-        if: ${{ inputs.runtime_baseline_run_id }}
-        uses: actions/download-artifact@v4
-        with:
-          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ inputs.runtime_baseline_run_id }}-${{ inputs.runtime_baseline_attempt }}
-          run-id: ${{ inputs.runtime_baseline_run_id }}
-          github-token: ${{ github.token }}
-          path: work/runtime-baseline
       - name: Build configured OpenMW, run GoogleTests, verify archive and distro launchers
         id: openmw-build
         env:
@@ -387,10 +374,6 @@ jobs:
           FORGE_INPUTS_JSON: ${{ needs.preflight.outputs.inputs_json }}
           FORGE_REQUESTED_REF: ${{ needs.preflight.outputs.requested_ref }}
           FORGE_RELEASE_PROFILE: ${{ needs.preflight.outputs.profile }}
-          FORGE_RUNTIME_REPORT_DIR: ${{ github.workspace }}/artifacts/runtime-qualification
-          FORGE_EXTENDED_RUNTIME_SMOKE: ${{ github.event_name == 'schedule' || inputs.extended_runtime_smoke == true }}
-          FORGE_RUNTIME_BASELINE: ${{ inputs.runtime_baseline_run_id && format('{0}/work/runtime-baseline/index.json', github.workspace) || '' }}
-          FORGE_RUNTIME_BASELINE_SHA256: ${{ inputs.runtime_baseline_sha256 }}
         run: set -o pipefail; jess run --trusted --package . tools/uberbranch.jsl --build-only 2>&1 | tee "$RUNNER_TEMP/forge-build.log"
       - name: Report OpenMW build capacity even on failure
         if: ${{ always() && !cancelled() && steps.openmw-build.outcome != 'skipped' }}
@@ -453,16 +436,6 @@ jobs:
             distro_failures=$(grep -c '^FORGE_SMOKE_FAILURE distro=' "$BUILD_LOG" || true)
             echo "- Per-launcher distro smoke commands: $distro_passes passed; $distro_failures failed" >> "$GITHUB_STEP_SUMMARY"
             grep -E '^(PASS (almalinux|debian|ubuntu|fedora|archlinux|opensuse|voidlinux):|FORGE_SMOKE_FAILURE distro=|PASS Clockwork Vulkan|PASS tarball smoke)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
-            if [[ -f artifacts/runtime-qualification/index.json ]]; then
-              grep -E '^FORGE_(HOST|FUNCTIONAL|RUNTIME_)' "$BUILD_LOG" > artifacts/runtime-qualification/qualification.log || true
-              echo '' >> "$GITHUB_STEP_SUMMARY"
-              echo '### Runtime dependency qualification' >> "$GITHUB_STEP_SUMMARY"
-              grep -E '^FORGE_(RUNTIME_|FUNCTIONAL)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
-              for status in pass host-provider overlap version-warning missing-symbol missing-requirement unavailable; do
-                count=$(grep -c "^FORGE_HOST status=$status " "$BUILD_LOG" || true)
-                echo "- Host $status records: $count" >> "$GITHUB_STEP_SUMMARY"
-              done
-            fi
           fi
           if [[ -n "$TOOLCHAIN_ID" ]]; then
             echo '' >> "$GITHUB_STEP_SUMMARY"
@@ -471,20 +444,120 @@ jobs:
               -e CCACHE_DIR=/cache "$TOOLCHAIN_ID" ccache --show-stats >> "$GITHUB_STEP_SUMMARY" 2>&1 \
               || echo 'ccache statistics unavailable (cache may not have been restored or Docker could not inspect it).' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Store internal runtime qualification evidence
-        if: ${{ always() && !cancelled() && steps.openmw-build.outcome != 'skipped' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/runtime-qualification/
-          if-no-files-found: ignore
-          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: openmw-das-uberbranch-${{ needs.preflight.outputs.profile }}-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/${{ needs.preflight.outputs.artifact_namespace }}/${{ github.run_id }}-${{ github.run_attempt }}/*
           if-no-files-found: error
           retention-days: 3
+      # The candidate is already stored. From here on nothing may fail the build,
+      # because publication needs this job; runtime-qualification reports it instead.
+      - name: Build runtime probes with the SDK from this build
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          RUNTIME_INPUTS: ${{ github.workspace }}/artifacts/${{ needs.preflight.outputs.artifact_namespace }}/${{ github.run_id }}-${{ github.run_attempt }}/.forge-runtime
+        run: |
+          build/openmw-forge-linux-x64 probes --engine docker \
+            --source "$PWD/tests/runtime-probes" --build-dir "$PWD/work/runtime-probe-build" \
+            --output-dir "$RUNTIME_INPUTS/probes"
+      - name: Hand provenance and probes to runtime qualification
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-runtime-inputs-${{ needs.preflight.outputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/${{ needs.preflight.outputs.artifact_namespace }}/${{ github.run_id }}-${{ github.run_attempt }}/.forge-runtime
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  # Every new build gets the extended distro, driver and feature matrix. Publication doesn't
+  # wait for it: the build job already gates releases on the minimal distros and Debian RADV.
+  runtime-qualification:
+    name: Extended Linux runtime qualification (does not block publication)
+    needs: [preflight, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORGE_BIN: ${{ github.workspace }}/build/openmw-forge-linux-x64
+      FORGE_RESOLVED_SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
+      FORGE_INPUT_FINGERPRINT: ${{ needs.preflight.outputs.input_fingerprint }}
+      FORGE_INPUTS_JSON: ${{ needs.preflight.outputs.inputs_json }}
+      FORGE_RELEASE_PROFILE: ${{ needs.preflight.outputs.profile }}
+      FORGE_RUNTIME_INPUTS: ${{ github.workspace }}/work/runtime-inputs
+      FORGE_RUNTIME_REPORT_DIR: ${{ github.workspace }}/artifacts/runtime-qualification
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-jess
+        with:
+          version: ${{ vars.JESS_RELEASE_TAG }}
+      - name: Compile Forge ELF
+        run: |
+          mkdir -p build artifacts/runtime-qualification
+          jess run --trusted tools/release.jsl "$FORGE_BIN"
+      - name: Download the candidate this run built
+        id: candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: openmw-das-uberbranch-${{ needs.preflight.outputs.profile }}-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+      - name: Download staging provenance and runtime probes
+        id: inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: forge-runtime-inputs-${{ needs.preflight.outputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: work/runtime-inputs
+      # Artifact transfer drops the executable bit.
+      - name: Restore probe permissions
+        run: if [ -d work/runtime-inputs/probes ]; then chmod +x work/runtime-inputs/probes/forge-probe-*; fi
+      - name: Smoke every supported lane, host driver and runtime feature
+        id: smoke
+        run: set -o pipefail; jess run --trusted --package . tools/uberbranch.jsl --qualify-artifacts "$PWD/dist" 2>&1 | tee "$RUNNER_TEMP/forge-runtime.log"
+      - name: Retrieve the selected runtime baseline
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' && inputs.runtime_baseline_run_id }}
+        uses: actions/download-artifact@v4
+        with:
+          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ inputs.runtime_baseline_run_id }}-${{ inputs.runtime_baseline_attempt }}
+          run-id: ${{ inputs.runtime_baseline_run_id }}
+          github-token: ${{ github.token }}
+          path: work/runtime-baseline
+      - name: Inventory the candidate's runtime files
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        env:
+          FORGE_RUNTIME_BASELINE: ${{ inputs.runtime_baseline_run_id && format('{0}/work/runtime-baseline/index.json', github.workspace) || '' }}
+          FORGE_RUNTIME_BASELINE_SHA256: ${{ inputs.runtime_baseline_sha256 }}
+        run: set -o pipefail; jess run --trusted --package . tools/uberbranch.jsl --inventory-artifacts "$PWD/dist" 2>&1 | tee -a "$RUNNER_TEMP/forge-runtime.log"
+      - name: Summarize runtime qualification
+        if: ${{ !cancelled() }}
+        env:
+          RUNTIME_LOG: ${{ runner.temp }}/forge-runtime.log
+        run: |
+          touch "$RUNTIME_LOG"
+          grep -E '^FORGE_(HOST|FUNCTIONAL|RUNTIME_|SMOKE_FAILURE)' "$RUNTIME_LOG" > artifacts/runtime-qualification/qualification.log || true
+          {
+            echo '## Extended runtime qualification'
+            echo "- Outcome: \`${{ steps.smoke.outcome }}\` (publication does not wait for this job)"
+            for status in pass host-provider overlap version-warning missing-symbol missing-requirement unavailable; do
+              echo "- Host $status records: $(grep -c "^FORGE_HOST status=$status " "$RUNTIME_LOG" || true)"
+            done
+            echo '```'
+            grep -E '^(FORGE_(RUNTIME_|FUNCTIONAL|SMOKE_FAILURE)|FORGE_HOST status=missing-|PASS [^ ]+: dependency closure)' "$RUNTIME_LOG" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Store runtime qualification evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-runtime-${{ needs.preflight.outputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/runtime-qualification/
+          if-no-files-found: ignore
+          retention-days: 30
 
   publish:
     name: Verify transferred files and publish das-uberbranch

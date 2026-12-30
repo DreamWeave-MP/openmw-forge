@@ -238,13 +238,19 @@ local function configure(options: Options)
   end
 end
 
-local function buildRuntimeProbes(options: Options, jobs: number)
+-- Probes link the SDK an OpenMW build already extracted, but never touch that build or its package.
+local function probes(options: Options)
   local installed = options.deps .. '/openmw-deps'
+  if not fs.isDir(installed .. '/installed/' .. options.triplet) then
+    error('runtime probes need the SDK a build extracted under --deps-prefix: ' .. installed)
+  end
+
   local root = options.build .. '/forge-runtime-probe-build'
-  local output = options.output .. '/.forge-runtime/probes'
+  local output = options.output
   local qtRoot = qt.requireInstallation(options)
+  local jobs = util.resolveJobs(options.jobs)
   local env = buildTools(options)
-  util.stream('cmake', { '-S', options.runtimeProbeSource, '-B', root, '-G', 'Ninja',
+  util.stream('cmake', { '-S', options.source, '-B', root, '-G', 'Ninja',
     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=' .. output,
     '-DCMAKE_C_COMPILER=' .. compiler('CC', 'gcc', 'cc'),
     '-DCMAKE_CXX_COMPILER=' .. compiler('CXX', 'g++', 'c++'),
@@ -286,10 +292,8 @@ local function build(options: Options)
     util.stream('ccache', { '--show-stats' }, nil, setTools(options))
   end
 
-  if options.runtimeProbeSource ~= '' then buildRuntimeProbes(options, jobs) end
-
   packaging.package(options)
 end
 
 
-return table.freeze { build = build, prepare = prepare, configure = configure, extractDeps = extractDeps, buildTools = buildTools }
+return table.freeze { build = build, probes = probes, prepare = prepare, configure = configure, extractDeps = extractDeps, buildTools = buildTools }

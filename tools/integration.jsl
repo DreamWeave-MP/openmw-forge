@@ -1361,6 +1361,43 @@ check(verifiedCandidate.success
   and (verifiedCandidate.stdout or ''):find('PASS candidate artifacts match current preflight identity and checksums', 1, true) ~= nil,
   'read-only candidate verification must accept a complete candidate without a release token')
 
+-- echo stands in for Forge: it prints the command qualification would run.
+local runtimeInputs = scratch .. '/runtime-inputs'
+util.mkdir(runtimeInputs)
+local qualifierEnv = table.clone(verifierEnv)
+qualifierEnv.FORGE_BIN = '/bin/echo'
+qualifierEnv.FORGE_RUNTIME_INPUTS = runtimeInputs
+qualifierEnv.FORGE_RUNTIME_REPORT_DIR = scratch .. '/runtime-report'
+util.write(scratch .. '/runtime-report/index.json', '{}\n')
+
+local function qualifyFixture(mode: string, env: { [string]: string }): dream_process_Result
+  local result, failure = process.run(jessBin, {
+    'run', '--trusted', '--package', '.', 'tools/uberbranch.jsl', mode, releaseDir,
+  }, { cwd = root, env = env, stdout = 'capture', stderr = 'capture' })
+
+  if not result then error('failed to invoke runtime qualification: ' .. (failure or '')) end
+  return result
+end
+
+local withoutProbes = qualifyFixture('--qualify-artifacts', qualifierEnv)
+check(not withoutProbes.success and (withoutProbes.stdout or ''):find('--graphics-smoke', 1, true) ~= nil
+  and (withoutProbes.stderr or ''):find('runtime probes are missing', 1, true) ~= nil,
+  'missing probes must fail qualification only after the host driver checks ran')
+util.mkdir(runtimeInputs .. '/probes')
+local qualified = qualifyFixture('--qualify-artifacts', qualifierEnv)
+check(qualified.success
+  and (qualified.stdout or ''):find('--runtime-probe-dir ' .. runtimeInputs .. '/probes', 1, true) ~= nil
+  and (qualified.stdout or ''):find('PASS extended runtime qualification', 1, true) ~= nil,
+  'qualification must smoke the verified candidate with its probes: ' .. (qualified.stderr or ''))
+local inventoried = qualifyFixture('--inventory-artifacts', qualifierEnv)
+check(inventoried.success
+  and (inventoried.stdout or ''):find('--inventory-provenance ' .. runtimeInputs .. '/', 1, true) ~= nil,
+  'qualification must inventory the candidate with its staging provenance: ' .. (inventoried.stderr or ''))
+local staleQualification = table.clone(qualifierEnv)
+staleQualification.FORGE_RESOLVED_SOURCE_SHA = string.rep('b', 40)
+check(not qualifyFixture('--qualify-artifacts', staleQualification).success,
+  'qualification must refuse files that are not the ones publication would accept')
+
 local mismatchDir = scratch .. '/release-candidate-mismatched-debug'
 util.mkdir(mismatchDir)
 util.copy(releaseMain, mismatchDir .. '/' .. (fs.fileName(releaseMain) or 'main.tar.gz'))

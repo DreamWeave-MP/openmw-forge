@@ -91,10 +91,13 @@ forge smoke --archive openmw-Linux-64Bit.tar.gz --with-qt \
 jess run --trusted --package . tests/runtime_relocations.jsl
 ```
 
-Add `--require-feature vulkan` for Clockwork. To produce the probes with
-the same ABI and SDK, pass `--build-runtime-probes /path/to/tests/runtime-probes`
-to Forge's build or pipeline command. The probes are written to
-`.forge-runtime/probes` under the output directory.
+Add `--require-feature vulkan` for Clockwork. `forge probes` builds the probes
+with the same ABI and SDK as OpenMW. Run it after a build, which leaves the SDK
+and Qt extracted under `--deps-prefix`.
+
+```sh
+forge probes --source tests/runtime-probes --output-dir /path/to/probes
+```
 
 The graphics lane checks host RADV, ANV, Lavapipe, GLVND, EGL, GLX and the
 available Mesa DRI module. Probes use a software Vulkan device and GL context.
@@ -118,5 +121,5 @@ providers with the same SONAME as DRI3 or Present and either a missing DRI3
 import or a missing Present import. It verifies eager relocation fails for
 each provider independently, and succeeds once the replacements are removed.
 The default Vulkan Debian 13 smoke adds the real Mesa RADV library in a
-separate image layer. The full graphics and functional matrix is opt-in for
-local and manual runs.
+separate image layer. CI runs the full graphics and functional matrix on every
+new build. Local runs opt in with `--graphics-smoke`.

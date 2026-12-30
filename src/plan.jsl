@@ -129,7 +129,14 @@ local function depsSteps(plan: Plan, options: Options)
   end
 end
 
-local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
+local BuildActions: { [string]: string } = {
+  build = 'build and package OpenMW with Jess',
+  package = 'assemble OpenMW with Jess',
+  probes = 'build runtime probes with Jess',
+}
+
+local function buildSteps(plan: Plan, options: Options, action: string)
+  local compiles = action == 'build'
   table.insert(plan.directories, options.build)
   table.insert(plan.directories, options.deps)
   table.insert(plan.directories, options.output)
@@ -148,14 +155,14 @@ local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
 
     -- ccache must outlive disposable build containers. GitHub-hosted CI
     -- restores this directory with Actions cache *after* checkout cleanup.
-    if not options.noCcache and not packageOnly then
+    if not options.noCcache and compiles then
       local compilerCache = options.root .. '/work/cache/ccache'
       table.insert(plan.directories, compilerCache)
       table.insert(exec, '-v')
       table.insert(exec, containerVolume(options, compilerCache, '/forge/work/ccache', false))
     end
 
-    if options.archive ~= '' and not packageOnly and not options.noPrepare then
+    if options.archive ~= '' and compiles and not options.noPrepare then
       if string.sub(options.archive, 1, 8) ~= 'https://' then
         if options.command == 'pipeline' then
           table.insert(exec, '-v')
@@ -168,29 +175,21 @@ local function buildSteps(plan: Plan, options: Options, packageOnly: boolean)
       end
     end
 
-    if options.runtimeProbeSource ~= '' then
-      table.insert(exec, '-v')
-      table.insert(exec, containerVolume(options, options.runtimeProbeSource, '/runtime-probe-source', true))
-    end
-
     table.insert(exec, 'openmw-forge:alma9')
     table.insert(exec, '/usr/local/bin/openmw-forge')
-    table.insert(exec, if packageOnly then '__package' else '__build')
+    table.insert(exec, '__' .. action)
     for _, value in flags(options, true) do table.insert(exec, value) end
-    if options.runtimeProbeSource ~= '' then addOption(exec, '--build-runtime-probes', '/runtime-probe-source') end
 
-    if not packageOnly and not options.noPrepare and options.archive ~= '' then
+    if compiles and not options.noPrepare and options.archive ~= '' then
       local archive = options.archive
       if string.sub(archive, 1, 8) ~= 'https://' then
         archive = if options.command == 'pipeline' then '/depout/vcpkg-' .. options.triplet .. '.7z' else (if options.archive:match('%.tar%.xz$') then '/input/deps.tar.xz' else '/input/deps.7z')
       end
       addOption(exec, '--deps-archive', archive)
     end
-    step(plan, if packageOnly then 'assemble OpenMW with Jess' else 'build and package OpenMW with Jess', options.engine, exec, options.root)
+    step(plan, BuildActions[action], options.engine, exec, options.root)
   else
-    step(plan, if packageOnly then 'assemble OpenMW with Jess' else 'build and package OpenMW with Jess', '@forge', {
-      if packageOnly then 'package' else 'build',
-    }, options.root)
+    step(plan, BuildActions[action], '@forge', { action }, options.root)
   end
 end
 
@@ -244,9 +243,10 @@ local function build(options: Options): (Plan?, string?)
   if options.stageOnly and options.command ~= 'build' and options.command ~= 'pipeline' and options.command ~= 'package' then
     return nil, '--stage-only requires build, pipeline, or package'
   end
-  local needsSource = options.command == 'build' or options.command == 'pipeline' or options.command == 'package'
+  local needsSource = options.command == 'build' or options.command == 'pipeline'
+    or options.command == 'package' or options.command == 'probes'
   if options.repo ~= '' then
-    if not needsSource then return nil, '--repo requires build, pipeline or package' end
+    if not needsSource or options.command == 'probes' then return nil, '--repo requires build, pipeline or package' end
     if options.source ~= '' then return nil, '--repo and --source cannot be combined' end
     if not sourceModule.validRepo(options.repo) then return nil, 'invalid --repo; use HTTPS or SSH URL' end
     if not sourceModule.validRef(options.ref) then return nil, 'invalid --ref' end
@@ -365,7 +365,7 @@ local function build(options: Options): (Plan?, string?)
   end
 
   if options.mode == 'container' and (options.command == 'pipeline' or options.command == 'deps'
-    or options.command == 'build' or options.command == 'package') then
+    or options.command == 'build' or options.command == 'package' or options.command == 'probes') then
     step(plan, 'build AlmaLinux 9 Jess image', options.engine, {
       'build', '-t', 'openmw-forge:alma9', '-f', options.root .. '/work/forge-assets/Dockerfile',
       options.root .. '/work/forge-assets',
@@ -374,8 +374,8 @@ local function build(options: Options): (Plan?, string?)
 
   if options.command == 'pipeline' or options.command == 'deps' then depsSteps(plan, options) end
 
-  if options.command == 'pipeline' or options.command == 'build' or options.command == 'package' then
-    buildSteps(plan, options, options.command == 'package')
+  if options.command == 'pipeline' then buildSteps(plan, options, 'build')
+  elseif BuildActions[options.command] then buildSteps(plan, options, options.command)
   end
 
   if options.command == 'verify' then
