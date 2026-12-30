@@ -192,6 +192,10 @@ local function graphicsDockerfile(tag: string, minimalTag: string): string
   return `FROM {minimalTag}\nRUN {graphics[2]}\n`
 end
 
+local function minimalImageTag(distro: string, vulkan: boolean): string
+  return 'openmw-forge-smoke:' .. distro .. (if vulkan then '-vulkan' else '')
+end
+
 -- Check the actual dynamic-linker closure *inside* each smoke distro before
 -- attempting to start applications. Include Qt's dlopen-loaded plugins, not
 -- only the DT_NEEDED chain of executable entry points. ldd must run in the
@@ -483,13 +487,13 @@ local function multiSmoke(options: Options, staging: string)
     local buildDir = options.root .. '/work/forge-smoke-images/' .. tag
     util.mkdir(buildDir)
     util.write(buildDir .. '/Dockerfile', imageDockerfile(tag, vulkanRuntime))
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     util.stream(options.engine, { 'build', '-t', imageTag, '-f', buildDir .. '/Dockerfile', buildDir })
   end
 
   local missing: { string } = {}
   for _, tag in selected do
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     local problems = auditDistroClosure(options.engine, imageTag, volume, tag, entries)
     for _, problem in problems do table.insert(missing, tag .. ': ' .. problem) end
   end
@@ -501,7 +505,7 @@ local function multiSmoke(options: Options, staging: string)
   end
 
   for _, tag in selected do
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     local count = 0
     local names = {
       'openmw', 'openmw-iniimporter', 'openmw-essimporter', 'openmw-navmeshtool',
@@ -533,7 +537,7 @@ local function multiSmoke(options: Options, staging: string)
   for _, tag in selected do
     if needsMesaAudit(tag, vulkanRuntime) or (options.graphicsSmoke and GraphicsImages[tag]) then
       ranGraphics = true
-      for _, problem in graphicsAudit(options, tag, volume, 'openmw-forge-smoke:' .. tag) do
+      for _, problem in graphicsAudit(options, tag, volume, minimalImageTag(tag, vulkanRuntime)) do
         table.insert(graphicsProblems, problem)
       end
     end

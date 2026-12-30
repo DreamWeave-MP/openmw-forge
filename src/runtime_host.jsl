@@ -14,6 +14,8 @@ local function diagnose(output: string, consumer: string, packageLib: string?): 
       providers[name] = path
       if path:sub(1, #prefix) == prefix then
         table.insert(findings, { severity = 'overlap', consumer = consumer, message = name, provider = path })
+      elseif name == 'libxcb-dri3.so.0' or name == 'libxcb-present.so.0' or name == 'libexpat.so.1' then
+        table.insert(findings, { severity = 'host-provider', consumer = consumer, message = name, provider = path })
       end
     end
   end
