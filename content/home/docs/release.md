@@ -85,6 +85,11 @@ revision in its archives, `SOURCE.txt`, and `PROVENANCE.json`. `jobs = 'auto'`
 uses the available build-container CPUs; the release profile can instead cap
 parallelism with an integer.
 
+Clockwork releases set `lto = true` in their profile, which passes `--lto` to the build.
+Links run one at a time and take much longer than normal ones; the binaries are smaller and
+slightly faster. Upstream builds don't use it. The setting is part of the build-input
+fingerprint, so changing it rebuilds the release.
+
 ## What qualifies a build
 
 1. Verify the source, immutable builder, Jess runtime, and versioned build-input

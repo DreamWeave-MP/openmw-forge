@@ -7,7 +7,7 @@ local util = require '@forge/native-util'
 local source = require '@forge/source'
 type Profile = {
   read id: string, read repository: string, read ref: string, read releaseTag: string,
-  read releaseTitle: string, read jobs: number | string, read cmakeArgs: { string },
+  read releaseTitle: string, read jobs: number | string, read lto: boolean, read cmakeArgs: { string },
   read artifactNamespace: string, read distros: string,
   read features: { read vulkan: boolean, read luau: boolean, read luaUi: boolean },
   read testPolicy: { read googleTests: boolean, read packageSmoke: boolean, read qtSmoke: boolean },
@@ -85,6 +85,8 @@ local function appendBuildSettings(command: { string }, settings: Profile, outpu
   table.insert(command, 'docker')
   table.insert(command, '--jobs')
   table.insert(command, tostring(settings.jobs))
+  if settings.lto then table.insert(command, '--lto') end
+
   for _, arg in settings.cmakeArgs do
     table.insert(command, '--cmake-arg')
     table.insert(command, arg)

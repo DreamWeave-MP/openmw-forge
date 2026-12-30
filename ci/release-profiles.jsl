@@ -5,7 +5,7 @@ type Features = { read vulkan: boolean, read luau: boolean, read luaUi: boolean 
 type TestPolicy = { read googleTests: boolean, read packageSmoke: boolean, read qtSmoke: boolean }
 type ReleaseProfile = {
   read id: string, read repository: string, read ref: string, read releaseTag: string,
-  read releaseTitle: string, read jobs: string, read cmakeArgs: { string },
+  read releaseTitle: string, read jobs: string, read lto: boolean, read cmakeArgs: { string },
   read artifactNamespace: string, read distros: string,
   read features: Features, read testPolicy: TestPolicy,
 }
@@ -18,6 +18,7 @@ local upstream: ReleaseProfile = {
     releaseTag = 'upstream',
     releaseTitle = 'OpenMW upstream',
     jobs = 'auto',
+    lto = false,
     cmakeArgs = table.freeze(upstreamCmakeArgs),
     artifactNamespace = 'uberbranch',
     distros = 'almalinux-9,ubuntu-24.04',
@@ -32,6 +33,7 @@ local clockwork: ReleaseProfile = {
     releaseTag = 'das-uberbranch',
     releaseTitle = 'OpenMW Das UberBranch (Clockwork Vulkan)',
     jobs = 'auto',
+    lto = true,
     cmakeArgs = table.freeze {
       '-DOPENMW_USE_VULKAN=ON',
       '-DOPENMW_USE_SYSTEM_GLSLANG=OFF',
