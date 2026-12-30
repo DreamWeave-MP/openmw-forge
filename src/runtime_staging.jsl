@@ -1,0 +1,119 @@
+--!strict
+local fs = require '@dream/fs'
+local process = require '@dream/process'
+local util = require '@forge/native-util'
+local inventory = require '@forge/runtime-inventory'
+local policy = require '@forge/runtime-policy'
+
+type Origin = inventory.Origin
+type Selection = inventory.Selection
+
+local function vcpkgOwners(installed: string, triplet: string): { [string]: string }
+  local info = installed .. '/vcpkg/info'
+  local owners: { [string]: string } = {}
+  if not fs.isDir(info) then return owners end
+
+  local suffix = '_' .. triplet .. '.list'
+  local prefix = triplet .. '/'
+  for _, note in util.list(info) do
+    if note:sub(-#suffix) ~= suffix then continue end
+    local component = note:sub(1, -#suffix - 1)
+    for path in util.file(info .. '/' .. note):gmatch('[^\r\n]+') do
+      if path:sub(1, #prefix) == prefix and path:sub(-1) ~= '/' then
+        owners[path:sub(#prefix + 1)] = component
+      end
+    end
+  end
+  return owners
+end
+
+local function rpmOwners(directory: string, names: { string }): { [string]: string }
+  local owners: { [string]: string } = {}
+  if #names == 0 then return owners end
+
+  local argv = { '-qf', '--qf', '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\\n', '--' }
+  for _, name in names do table.insert(argv, directory .. '/' .. name) end
+  local result = process.run('rpm', argv, { stdout = 'capture', stderr = 'null', env = { LC_ALL = 'C' } })
+  if not result or not result.success then return owners end
+
+  local index = 0
+  for name in (result.stdout or ''):gmatch('[^\r\n]+') do
+    index += 1
+    if names[index] then owners[names[index]] = name end
+  end
+  return owners
+end
+
+local function record(log: { Selection }, path: string, origin: Origin, decision: string?)
+  table.insert(log, { path = path, origin = origin, decision = decision or 'selected' })
+end
+
+local function copyTree(log: { Selection }, from: string, to: string, path: string,
+  origin: Origin, owners: { [string]: string }?)
+  record(log, path, origin)
+  util.tree(from, to, function(relative: string, _kind: string)
+    local input = origin.input .. '/' .. relative
+    record(log, path .. '/' .. relative, {
+      category = origin.category, component = if owners then owners[input] else origin.component,
+      input = input, reason = origin.reason,
+    })
+  end)
+end
+
+local function sameProvider(from: string, to: string, kind: string): boolean
+  local target = fs.lstat(to)
+  if not target or target.kind ~= kind then return false end
+  if kind == 'symlink' then return fs.readLink(from) == fs.readLink(to) end
+  return kind == 'file' and (fs.sameFile(from, to) or util.sha256(from) == util.sha256(to))
+end
+
+local function addLibraries(log: { Selection }, source: string, stage: string, origin: Origin,
+  matcher: (string) -> boolean, sdkOwners: { [string]: string }?)
+  if not fs.isDir(source) then return end
+
+  local names: { string } = {}
+  for _, name in util.list(source) do
+    if matcher(name) then table.insert(names, name) end
+  end
+
+  local owners = if origin.category == 'builder-rpm' then rpmOwners(source, names) else nil
+  for _, name in names do
+    local from = source .. '/' .. name
+    local path = 'lib/' .. name
+    local to = stage .. '/' .. path
+    local stat = fs.lstat(from)
+    if not stat then error('runtime input disappeared: ' .. path) end
+
+    local input = origin.input .. '/' .. name
+    local component = (if sdkOwners then sdkOwners[input] elseif owners then owners[name] else nil) or origin.component
+    local selection: Origin = { category = origin.category, input = input, component = component,
+      reason = origin.reason }
+
+    local exclusion = policy.exclusion(name, origin.category, stat.kind)
+    if exclusion then
+      record(log, path, {
+        category = selection.category, input = input, component = component,
+        reason = exclusion,
+      }, 'excluded')
+    elseif fs.lstat(to) then
+      record(log, path, selection, if sameProvider(from, to, stat.kind)
+        then 'shadowed-equivalent' else 'shadowed-conflict')
+    elseif stat.kind == 'dir' then
+      copyTree(log, from, to, path, selection, sdkOwners)
+    elseif stat.kind == 'symlink' then
+      local target, problem = fs.readLink(from)
+      if not target then error(problem or 'cannot read shared library symlink') end
+
+      local success, why = fs.symlink(target, to)
+      if not success then error(why or 'cannot create shared library symlink') end
+      record(log, path, selection)
+    elseif stat.kind == 'file' then
+      util.copy(from, to)
+      record(log, path, selection)
+    end
+  end
+end
+
+return table.freeze {
+  vcpkgOwners = vcpkgOwners, record = record, copyTree = copyTree, addLibraries = addLibraries,
+}

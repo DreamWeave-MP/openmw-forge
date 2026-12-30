@@ -368,6 +368,28 @@ end
 
 local empty = scratch .. '/empty'
 util.mkdir(empty)
+local auditTree = scratch .. '/runtime-inventory-fixture'
+local auditOutput = scratch .. '/runtime-inventory.json'
+util.copy('/bin/true', auditTree .. '/openmw.x86_64')
+util.write(auditTree .. '/resources/data.txt', 'fixture bytes\n')
+local auditArgs = { 'inventory', '--tree', auditTree, '--inventory-output', auditOutput }
+local audit = invoke(auditArgs, empty)
+check(audit.success, 'standalone runtime inventory must work without the checkout: ' .. (audit.stderr or ''))
+local auditContents = util.file(auditOutput)
+check(auditContents:find('"elfCount":1', 1, true) ~= nil, 'runtime inventory must record the real ELF')
+check(auditContents:find(util.sha256(auditTree .. '/resources/data.txt'), 1, true) ~= nil,
+  'runtime inventory must hash ordinary package files')
+check(invoke(auditArgs, empty).success and util.file(auditOutput) == auditContents,
+  'runtime inventory is stable for the same bytes')
+local indexCollision = table.clone(auditArgs)
+table.insert(indexCollision, '--inventory-index')
+table.insert(indexCollision, scratch .. '/empty/../runtime-inventory.json')
+check(not invoke(indexCollision, empty).success and util.file(auditOutput) == auditContents,
+  'runtime index must not overwrite the inventory even through an alias')
+local inside = auditTree .. '/reports/inventory.json'
+check(not invoke({ 'inventory', '--tree', auditTree, '--inventory-output', inside }, empty).success
+  and not fs.exists(inside), 'inventory must not modify the package tree')
+
 local dry = invoke({ 'deps', '--dry-run' }, empty)
 check(dry.success, 'the standalone executable must plan without a workspace')
 check((dry.stdout or ''):find('openmw-forge:alma9', 1, true) ~= nil, 'missing AlmaLinux 9 native image')
@@ -799,11 +821,12 @@ util.write(build .. '/resources/one.txt', 'resource\n')
 util.write(build .. '/resources/empty.bin', '')
 util.write(build .. '/resources/three.bin', 'abc')
 util.write(deps .. '/openmw-deps/installed/x64-linux-dynamic/lib/libTest.so.1', 'test library')
-local hostLibraries = {
+local HostLibraries = {
   'libxcb-dri3.so', 'libxcb-dri3.so.0', 'libxcb-dri3.so.0.1.0',
   'libxcb-present.so', 'libxcb-present.so.0', 'libxcb-present.so.0.0.0',
 }
-for _, name in hostLibraries do
+
+for _, name in HostLibraries do
   util.write(deps .. '/openmw-deps/installed/x64-linux-dynamic/lib/' .. name, 'mock builder library')
 end
 local qtBase = deps .. '/QT/6.6.3/gcc_64'
@@ -882,7 +905,7 @@ check(fs.isFile(stage .. '/resources/one.txt'), 'missing embedded OpenMW resourc
 check(fs.isFile(stage .. '/resources/empty.bin'), 'empty resource must survive staging')
 check(fs.isFile(stage .. '/resources/three.bin'), 'short resource must survive staging')
 check(fs.lstat(stage .. '/lib/libTest.so') ~= nil, 'vcpkg shared library symlink lost')
-for _, name in hostLibraries do
+for _, name in HostLibraries do
   check(not fs.lstat(stage .. '/lib/' .. name), 'package shadows host Mesa dependency: ' .. name)
 end
 check(fs.isFile(stage .. '/plugins/platforms/libqxcb.so'), 'missing Qt plugin tree')
@@ -1337,6 +1360,43 @@ local verifiedCandidate = verifyCandidateFixture(verifierEnv)
 check(verifiedCandidate.success
   and (verifiedCandidate.stdout or ''):find('PASS candidate artifacts match current preflight identity and checksums', 1, true) ~= nil,
   'read-only candidate verification must accept a complete candidate without a release token')
+
+-- echo stands in for Forge: it prints the command qualification would run.
+local runtimeInputs = scratch .. '/runtime-inputs'
+util.mkdir(runtimeInputs)
+local qualifierEnv = table.clone(verifierEnv)
+qualifierEnv.FORGE_BIN = '/bin/echo'
+qualifierEnv.FORGE_RUNTIME_INPUTS = runtimeInputs
+qualifierEnv.FORGE_RUNTIME_REPORT_DIR = scratch .. '/runtime-report'
+util.write(scratch .. '/runtime-report/index.json', '{}\n')
+
+local function qualifyFixture(mode: string, env: { [string]: string }): dream_process_Result
+  local result, failure = process.run(jessBin, {
+    'run', '--trusted', '--package', '.', 'tools/uberbranch.jsl', mode, releaseDir,
+  }, { cwd = root, env = env, stdout = 'capture', stderr = 'capture' })
+
+  if not result then error('failed to invoke runtime qualification: ' .. (failure or '')) end
+  return result
+end
+
+local withoutProbes = qualifyFixture('--qualify-artifacts', qualifierEnv)
+check(not withoutProbes.success and (withoutProbes.stdout or ''):find('--graphics-smoke', 1, true) ~= nil
+  and (withoutProbes.stderr or ''):find('runtime probes are missing', 1, true) ~= nil,
+  'missing probes must fail qualification only after the host driver checks ran')
+util.mkdir(runtimeInputs .. '/probes')
+local qualified = qualifyFixture('--qualify-artifacts', qualifierEnv)
+check(qualified.success
+  and (qualified.stdout or ''):find('--runtime-probe-dir ' .. runtimeInputs .. '/probes', 1, true) ~= nil
+  and (qualified.stdout or ''):find('PASS extended runtime qualification', 1, true) ~= nil,
+  'qualification must smoke the verified candidate with its probes: ' .. (qualified.stderr or ''))
+local inventoried = qualifyFixture('--inventory-artifacts', qualifierEnv)
+check(inventoried.success
+  and (inventoried.stdout or ''):find('--inventory-provenance ' .. runtimeInputs .. '/', 1, true) ~= nil,
+  'qualification must inventory the candidate with its staging provenance: ' .. (inventoried.stderr or ''))
+local staleQualification = table.clone(qualifierEnv)
+staleQualification.FORGE_RESOLVED_SOURCE_SHA = string.rep('b', 40)
+check(not qualifyFixture('--qualify-artifacts', staleQualification).success,
+  'qualification must refuse files that are not the ones publication would accept')
 
 local mismatchDir = scratch .. '/release-candidate-mismatched-debug'
 util.mkdir(mismatchDir)

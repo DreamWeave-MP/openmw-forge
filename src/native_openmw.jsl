@@ -5,6 +5,7 @@ local process = require '@dream/process'
 local util = require '@forge/native-util'
 local args = require '@forge/args'
 local archiveSafety = require '@forge/native-archive'
+local abi = require '@forge/native-abi'
 local packaging = require '@forge/native-package'
 local qt = require '@forge/native-qt'
 local treeIntegrity = require '@forge/native-tree-integrity'
@@ -162,6 +163,11 @@ local function prepare(options: Options)
   extractDeps(options)
 end
 
+local function compiler(override: string, toolset: string, fallback: string): string
+  local compilerPath = '/opt/rh/gcc-toolset-13/root/usr/bin/' .. toolset
+  return process.env(override) or (if fs.isFile(compilerPath) then compilerPath else '/usr/bin/' .. fallback)
+end
+
 local function configure(options: Options)
   local installed = options.deps .. '/openmw-deps'
   local lib = installed .. '/installed/' .. options.triplet
@@ -178,8 +184,8 @@ local function configure(options: Options)
 
   local flags = {
     '-S', options.source, '-B', options.build,
-    '-DCMAKE_C_COMPILER=' .. (process.env('CC') or (if fs.isFile('/opt/rh/gcc-toolset-13/root/usr/bin/gcc') then '/opt/rh/gcc-toolset-13/root/usr/bin/gcc' else '/usr/bin/cc')),
-    '-DCMAKE_CXX_COMPILER=' .. (process.env('CXX') or (if fs.isFile('/opt/rh/gcc-toolset-13/root/usr/bin/g++') then '/opt/rh/gcc-toolset-13/root/usr/bin/g++' else '/usr/bin/c++')),
+    '-DCMAKE_C_COMPILER=' .. compiler('CC', 'gcc', 'cc'),
+    '-DCMAKE_CXX_COMPILER=' .. compiler('CXX', 'g++', 'c++'),
     '-DOPENMW_CXX_FLAGS=',
     '-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib',
     '-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON',
@@ -232,6 +238,30 @@ local function configure(options: Options)
   end
 end
 
+-- Probes link the SDK an OpenMW build already extracted, but never touch that build or its package.
+local function probes(options: Options)
+  local installed = options.deps .. '/openmw-deps'
+  if not fs.isDir(installed .. '/installed/' .. options.triplet) then
+    error('runtime probes need the SDK a build extracted under --deps-prefix: ' .. installed)
+  end
+
+  local root = options.build .. '/forge-runtime-probe-build'
+  local output = options.output
+  local qtRoot = qt.requireInstallation(options)
+  local jobs = util.resolveJobs(options.jobs)
+  local env = buildTools(options)
+  util.stream('cmake', { '-S', options.source, '-B', root, '-G', 'Ninja',
+    '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=' .. output,
+    '-DCMAKE_C_COMPILER=' .. compiler('CC', 'gcc', 'cc'),
+    '-DCMAKE_CXX_COMPILER=' .. compiler('CXX', 'g++', 'c++'),
+    '-DCMAKE_PREFIX_PATH=' .. qtRoot .. ';' .. installed .. '/installed/' .. options.triplet,
+    '-DCMAKE_TOOLCHAIN_FILE=' .. installed .. '/scripts/buildsystems/vcpkg.cmake',
+    '-DVCPKG_TARGET_TRIPLET=' .. options.triplet, '-DVCPKG_HOST_TRIPLET=' .. options.triplet,
+  }, nil, env)
+  util.stream('cmake', { '--build', root, '--parallel', tostring(math.min(jobs, 2)) }, nil, env)
+  abi.scanAbi(output)
+end
+
 local function build(options: Options)
   util.prepareBuildRoot(options.build, options.clean)
   if not options.noPrepare then prepare(options) end
@@ -266,4 +296,4 @@ local function build(options: Options)
 end
 
 
-return table.freeze { build = build, prepare = prepare, configure = configure, extractDeps = extractDeps, buildTools = buildTools }
+return table.freeze { build = build, probes = probes, prepare = prepare, configure = configure, extractDeps = extractDeps, buildTools = buildTools }

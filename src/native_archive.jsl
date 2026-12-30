@@ -207,9 +207,37 @@ local function requireSafeArchive(archive: string)
   end
 end
 
+-- Share the release extraction contract between smoke and read-only reporting.
+local function extractPackage(archivePath: string, destination: string): string
+  local paths = listTar(archivePath)
+  local top = paths[1]:match('^[^/]+') or ''
+  if not isSafeName(top) then error('unsafe archive root') end
+
+  for _, path in paths do
+    if path ~= top and path:sub(1, #top + 1) ~= top .. '/' then
+      error('archive contains more than one package root: ' .. path)
+    end
+  end
+
+  util.resetManaged(destination)
+  util.stream('tar', { 'xzf', archivePath, '-C', destination })
+  for _, name in util.list(destination) do
+    if name ~= '.openmw-forge-managed' and name ~= top then
+      error('archive extracted an unexpected top-level entry: ' .. name)
+    end
+  end
+
+  -- Preserve the existing requirement that all extracted links resolve safely.
+  validateExtractedLinks(destination)
+  local staging = destination .. '/' .. top
+  if not fs.isDir(staging) then error('archive does not have a single package root') end
+  return staging
+end
+
 
 return table.freeze {
   isSafeName = isSafeName, listTar = listTar, requireSafeArchive = requireSafeArchive,
+  extractPackage = extractPackage,
   validate7zListing = validate7zListing, validateArchiveEntries = validateArchiveEntries,
   preflightArchiveEntries = preflightArchiveEntries, extractionArgs = extractionArgs,
   validateExtractedLinks = validateExtractedLinks,

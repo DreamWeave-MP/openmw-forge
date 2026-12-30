@@ -18,6 +18,10 @@ local nativeFeatureGate = require '@forge/native-feature-gate'
 local nativeQt = require '@forge/native-qt'
 local nativeArchive = require '@forge/native-archive'
 local nativeAbi = require '@forge/native-abi'
+local runtimeElf = require '@forge/runtime-elf'
+local runtimePolicy = require '@forge/runtime-policy'
+local runtimeHost = require '@forge/runtime-host'
+local runtimeStaging = require '@forge/runtime-staging'
 local nativeSmoke = require '@forge/native-smoke'
 local nativePackage = require '@forge/native-package'
 local sdkCache = require '@forge/native-sdk-cache'
@@ -29,6 +33,76 @@ local uber = require '@forge/uberbranch'
 local uberConfig = require '@forge/uberbranch-config'
 local releaseProfiles = require '@forge/release-profiles'
 local suite = test.new()
+
+suite.describe('runtime ELF records', function()
+  suite.it('reports provider conflicts and excludes incidental SDL backups', function()
+    local root = scratchRoot('runtime-selection')
+    util.write(root .. '/sdk/libSDL2-2.0.so.0.3200.10.no-xcursor.bak', 'backup')
+    util.write(root .. '/sdk/libicuuc.so.78', 'vcpkg ICU')
+    util.write(root .. '/qt/libicuuc.so.78', 'Qt ICU')
+    util.write(root .. '/sdk/libxcb-dri3.so.0', 'old host runtime')
+    util.write(root .. '/sdk/libasound.so.2', 'builder audio runtime')
+    util.write(root .. '/sdk/libexpat.so.1', 'builder XML provider')
+    util.write(root .. '/sdk/libpkgconf.so.7', 'build-only pkg-config provider')
+    local log = {}
+    util.mkdir(root .. '/stage/lib')
+    runtimeStaging.addLibraries(log, root .. '/sdk', root .. '/stage', {
+      category = 'vcpkg', input = 'lib', reason = 'test inputs',
+    }, function(_name: string): boolean return true end)
+
+    runtimeStaging.addLibraries(log, root .. '/qt', root .. '/stage', {
+      category = 'qt', input = 'lib', reason = 'test inputs',
+    }, function(_name: string): boolean return true end)
+    test.expect(log[#log].decision).toBe('shadowed-conflict')
+    test.expect(util.file(root .. '/stage/lib/libicuuc.so.78')).toBe('vcpkg ICU')
+    test.expect(fs.isFile(root .. '/stage/lib/libxcb-dri3.so.0')).toBeFalsy()
+    test.expect(fs.isFile(root .. '/stage/lib/libasound.so.2')).toBeFalsy()
+    test.expect(fs.isFile(root .. '/stage/lib/libexpat.so.1')).toBeFalsy()
+    test.expect(fs.isFile(root .. '/stage/lib/libpkgconf.so.7')).toBeFalsy()
+    test.expect(fs.isFile(root .. '/stage/lib/libSDL2-2.0.so.0.3200.10.no-xcursor.bak')).toBeFalsy()
+    test.expect(log[1].decision).toBe('excluded')
+    local owner = runtimePolicy.ownership('libSDL2-2.0.so.0', log[1].path, 'library', 'vcpkg')
+    test.expect(owner).toBe('unexpected')
+    util.remove(root)
+  end)
+
+  suite.it('distinguishes unversioned imports, weak imports, default aliases and hidden exports', function()
+    local object = runtimeElf.parse([[
+ELF Header:
+  Class: ELF64
+  Machine: Advanced Micro Devices X86-64
+  Type: DYN (Shared object file)
+  Data: little endian
+  0 (SONAME) Library soname: [libconsumer.so.0]
+  0 (NEEDED) Shared library: [libxcb-dri3.so.0]
+  0 (RUNPATH) Library runpath: [$ORIGIN]
+Symbol table '.dynsym' contains 6 entries:
+  0: 0 0 NOTYPE LOCAL DEFAULT UND
+  1: 0 0 FUNC GLOBAL DEFAULT UND xcb_dri3_import_syncobj_checked
+  2: 0 0 FUNC WEAK DEFAULT UND hook@GLIBC_2.34 (4)
+  3: 1 4 FUNC GLOBAL DEFAULT 1 api@@VER_2
+  4: 1 4 FUNC GLOBAL DEFAULT 1 api@VER_1
+  5: 1 4 FUNC GLOBAL HIDDEN 1 internal
+Version needs section .gnu.version_r contains 1 entry:
+  File: libc.so.6
+  Name: GLIBC_2.34 Flags: none Version: 4
+  Name: GLIBC_ABI_DT_RELR Flags: none Version: 5
+]])
+    test.expect(object.soname).toBe('libconsumer.so.0')
+    test.expect(object.needed).toEqual({ 'libxcb-dri3.so.0' })
+    test.expect(object.runpath).toBe('$ORIGIN')
+    test.expect(object.imports[1].name).toBe('xcb_dri3_import_syncobj_checked')
+    test.expect(object.imports[1].version).toBeNil()
+    test.expect(object.imports[2].binding).toBe('WEAK')
+    test.expect(object.imports[2].versionIndex).toBe(4)
+    test.expect(object.exports[1].defaultVersion).toBeTruthy()
+    test.expect(object.exports[2].defaultVersion).toBeFalsy()
+    test.expect(object.exports[3].visibility).toBe('HIDDEN')
+    test.expect(object.abiMaxima.GLIBC).toBe('2.34')
+    test.expect(object.nonnumericNeeds).toEqual({ 'GLIBC_ABI_DT_RELR' })
+    test.expect(object.versionNeeds[1].provider).toBe('libc.so.6')
+  end)
+end)
 
 suite.describe('Das UberBranch source selection and qualification policy', function()
   suite.it('schedules Clockwork and uses one workflow for both source profiles', function()
@@ -57,6 +131,32 @@ suite.describe('Das UberBranch source selection and qualification policy', funct
     test.expect(workflow).toContain('FORGE_METRIC openmw_compile_seconds=')
     test.expect(fs.isFile(root .. '/.github/workflows/das-uberbranch-clockwork.yml')).toBeFalsy()
     test.expect(fs.isFile(root .. '/.github/workflows/clockwork-qualification.yml')).toBeFalsy()
+  end)
+
+  suite.it('qualifies every build automatically without holding back its release', function()
+    local root = fs.cwd() or ''
+    local workflow = util.file(root .. '/.github/workflows/das-uberbranch.yml')
+    local jobStart = workflow:find('\n  runtime-qualification:\n', 1, true)
+    local publishStart = workflow:find('\n  publish:\n', 1, true)
+    if not jobStart or not publishStart then error('workflow is missing a runtime or publish job') end
+
+    local job = workflow:sub(jobStart, publishStart)
+    test.expect(job).toContain('needs: [preflight, build]')
+    test.expect(job).toContain("if: ${{ !cancelled() && needs.build.result == 'success' }}")
+    test.expect(job).toContain('--qualify-artifacts "$PWD/dist"')
+    test.expect((workflow:find('extended_runtime_smoke', 1, true))).toBeNil()
+
+    local publish = workflow:sub(publishStart)
+    test.expect(publish).toContain('needs: [preflight, recover-candidate, build]')
+    test.expect((publish:find('runtime-qualification', 1, true))).toBeNil()
+
+    -- Nothing after the stored candidate may fail the job publication needs.
+    local stored = workflow:find('-candidate-${{ github.run_id }}-${{ github.run_attempt }}\n          path: artifacts/', 1, true)
+    if not stored then error('workflow no longer stores the build candidate') end
+    local _, steps = workflow:sub(stored, jobStart):gsub('\n      %- name:', '')
+    local _, tolerated = workflow:sub(stored, jobStart):gsub('\n        continue%-on%-error: true', '')
+    test.expect(steps).toBe(2)
+    test.expect(tolerated).toBe(steps)
   end)
 
   suite.it('requires compiled features and package verification, not rendered frames', function()
@@ -125,7 +225,7 @@ suite.describe('packaged executable smoke contracts', function()
   suite.it('provides GL, EGL, GLib, GSSAPI and Wayland runtimes for graphical distro smoke tests', function()
     for _, tag in { 'almalinux-9', 'fedora-latest' } do
       local recipe = nativeSmoke.imageDockerfile(tag)
-      test.expect(recipe).toContain('mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl')
+      test.expect(recipe).toContain('libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl')
       test.expect(recipe).toContain('RUN dnf install -y ')
     end
 
@@ -180,7 +280,17 @@ suite.describe('packaged executable smoke contracts', function()
 
   suite.it('checks host Radeon driver relocations under the Clockwork library path', function()
     test.expect(releaseProfiles.clockwork.distros).toContain('debian-13')
-    test.expect(nativeSmoke.imageDockerfile('debian-13', true)).toContain('mesa-vulkan-drivers')
+    local radv = nativeSmoke.graphicsDockerfile('debian-13', 'minimal-debian', false)
+    test.expect(radv).toContain('mesa-vulkan-drivers')
+    test.expect(radv).toContain('FROM minimal-debian')
+    test.expect((radv:find('weston', 1, true))).toBeNil()
+    local extended = nativeSmoke.graphicsDockerfile('debian-13', 'minimal-debian', true)
+    test.expect(extended).toContain('mesa-vulkan-drivers')
+    test.expect(extended).toContain('FROM minimal-debian')
+    test.expect(extended).toContain('libxi6')
+    test.expect(extended).toContain('weston')
+    local minimal = nativeSmoke.imageDockerfile('debian-13', true)
+    test.expect((minimal:find('mesa-vulkan-drivers', 1, true))).toBeNil()
     local base = nativeSmoke.imageDockerfile('debian-13', false)
     test.expect((string.find(base, 'mesa-vulkan-drivers', 1, true))).toBeNil()
     local command = table.concat(nativeSmoke.mesaCommand('test-image', '/stage:/pkg:ro'), ' ')
@@ -191,12 +301,25 @@ suite.describe('packaged executable smoke contracts', function()
     test.expect(errors[1]).toContain('xcb_dri3_import_syncobj_checked')
   end)
 
+  suite.it('distinguishes observed packaged providers, version warnings and fatal host requirements', function()
+    local result = runtimeHost.diagnose([[
+      libxcb-present.so.0 => /pkg/lib/libxcb-present.so.0 (0x123)
+      libexpat.so.1 => /pkg/lib/libexpat.so.1 (0x456)
+      /usr/lib/libvulkan_radeon.so: /pkg/lib/libexpat.so.1: no version information available (required by /usr/lib/libvulkan_radeon.so)
+      undefined symbol: xcb_present_pixmap_synced  (/usr/lib/libvulkan_radeon.so)
+]], '/usr/lib/libvulkan_radeon.so')
+    test.expect(result[1].severity).toBe('overlap')
+    test.expect(result[3].severity).toBe('version-warning')
+    test.expect(result[4].severity).toBe('missing-symbol')
+    test.expect(result[4].provider).toBe('/pkg/lib/libxcb-present.so.0')
+  end)
+
   suite.it('installs the AlmaLinux 9 runtime loader RPM, never the devel package', function()
     -- AlmaLinux 9's vulkan-loader RPM supplies libvulkan.so.1. The -devel package
     -- only adds headers and link stubs; a smoke image must not need it.
     local dockerfile = nativeSmoke.imageDockerfile('almalinux-9', true)
     test.expect(dockerfile).toBe('FROM docker.io/library/almalinux:9\n'
-      .. 'RUN dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
+      .. 'RUN dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
       .. 'libwayland-egl vulkan-loader\n')
     test.expect((string.find(dockerfile, 'vulkan-loader-devel', 1, true))).toBeNil()
     test.expect((string.find(dockerfile, 'mesa-vulkan-drivers', 1, true))).toBeNil()
@@ -536,6 +659,18 @@ suite.describe('shell-free execution planning', function()
     local expected = Root .. '/work/cache/ccache'
     test.expect(has(result.directories, expected)).toBeTruthy()
     test.expect(has(result.steps[2].args, expected .. ':/forge/work/ccache')).toBeTruthy()
+  end)
+
+  suite.it('builds runtime probes in the SDK container without compiling or packaging OpenMW', function()
+    local result = plan({ 'probes', '--engine', 'docker', '--source', Source, '--output-dir', '/tmp/probes' })
+    local command = result.steps[#result.steps].args
+    test.expect(has(command, '__probes')).toBeTruthy()
+    test.expect(has(command, Source .. ':/src:ro')).toBeTruthy()
+    test.expect(has(command, '/tmp/probes:/out')).toBeTruthy()
+    test.expect(has(command, '--deps-archive')).toBeFalsy()
+    test.expect(has(command, Root .. '/work/cache/ccache:/forge/work/ccache')).toBeFalsy()
+    fails({ 'probes' }, '--source or --repo is required')
+    fails({ 'probes', '--repo', 'https://example.invalid/openmw.git' }, '--repo requires')
   end)
 
   suite.it('never mounts a compiler cache when ccache is explicitly disabled', function()
@@ -1243,6 +1378,15 @@ suite.describe('scheduled das-uberbranch release contract', function()
 
     local clockwork = uber.profile('clockwork')
     local clockworkSmoke = uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz')
+    -- The release gate keeps the driver check that catches the bundled XCB failure.
+    test.expect(table.concat(clockworkSmoke or {}, ' ')).toContain('debian-13')
+    test.expect(has(clockworkSmoke or {}, '--graphics-smoke')).toBeFalsy()
+    local extended = uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz', true) or {}
+    test.expect(has(extended, '--graphics-smoke')).toBeTruthy()
+    test.expect(has(extended, '--runtime-probe-dir')).toBeFalsy()
+    test.expect(has(extended, 'almalinux-9,ubuntu-24.04,debian-13,ubuntu-22.04,fedora-latest')).toBeTruthy()
+    test.expect(has(uber.smokeArgs(clockwork, '/tmp/clockwork.tar.gz', true, '/tmp/probes') or {}, '/tmp/probes'))
+      .toBeTruthy()
     test.expect(has(clockworkSmoke or {}, '--require-feature')).toBeTruthy()
     test.expect(has(clockworkSmoke or {}, 'vulkan')).toBeTruthy()
   end)

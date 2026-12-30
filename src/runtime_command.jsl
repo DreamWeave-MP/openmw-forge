@@ -1,0 +1,83 @@
+--!strict
+local fs = require '@dream/fs'
+local json = require '@jess/json'
+local util = require '@forge/native-util'
+local inventory = require '@forge/runtime-inventory'
+local diff = require '@forge/runtime-diff'
+local args = require '@forge/args'
+
+local function checkOutputs(options: args.Options, deltaPath: string)
+  local tree = if options.inventoryTree ~= '' then fs.canonicalize(options.inventoryTree) else nil
+  local checked: { [string]: boolean } = {}
+  local paths: { string } = {}
+  for _, output in { options.inventoryOutput, options.inventoryIndex, deltaPath } do
+    if output == '' then continue end
+
+    local canonical = util.checked('realpath', { '-m', '-z', '--', output }):sub(1, -2)
+    if checked[canonical] or (tree and (tree == canonical or canonical:sub(1, #tree + 1) == tree .. '/')) then
+      error('inventory outputs must have distinct paths outside the package tree: ' .. output)
+    end
+
+    for _, input in { options.archive, options.inventoryProvenance, options.inventoryBaseline } do
+      if input ~= '' and fs.sameFile(output, input) then
+        error('inventory output must be separate from its inputs: ' .. output)
+      end
+    end
+
+    for _, other in paths do
+      if fs.sameFile(output, other) then error('inventory outputs refer to the same file: ' .. output) end
+    end
+    checked[canonical] = true
+    table.insert(paths, output)
+  end
+end
+
+local function run(options: args.Options)
+  if (options.archive == '') == (options.inventoryTree == '') then
+    error('inventory needs exactly one of --archive FILE or --tree DIRECTORY')
+  end
+
+  if options.inventoryOutput == '' then error('inventory requires --inventory-output FILE') end
+  if options.dryRun then error('inventory does not support --dry-run') end
+
+  if (options.inventoryBaseline == '') ~= (options.inventoryBaselineSha256 == '') then
+    error('inventory baseline must be supplied with its SHA-256')
+  end
+
+  local deltaPath = if options.inventoryBaseline ~= '' then options.inventoryOutput .. '.diff.json' else ''
+  checkOutputs(options, deltaPath)
+
+  local provenance = if options.inventoryProvenance ~= '' then inventory.readProvenance(options.inventoryProvenance) else nil
+  local report = if options.archive ~= '' then inventory.fromArchive(options.archive, provenance)
+    else inventory.collect(options.inventoryTree, provenance)
+  if options.inventoryHost then inventory.observeHost(report) end
+
+  local profile = if options.inventoryProfile ~= '' then options.inventoryProfile else nil
+  local index = diff.index(report, profile)
+  local delta = if deltaPath ~= '' then diff.compare(options.inventoryBaseline, options.inventoryBaselineSha256, index)
+    else nil
+  if options.inventoryIndex ~= '' then util.write(options.inventoryIndex, json.encodeTable(index) .. '\n') end
+  inventory.write(options.inventoryOutput, report)
+  if delta then
+    util.write(deltaPath, json.encodeTable(delta) .. '\n')
+    local abiChanges = 0
+    for _, change in delta.changed do
+      if change.abiChanged then abiChanges += 1 end
+    end
+    print(`FORGE_RUNTIME_DIFF added={#delta.added} removed={#delta.removed} changed={#delta.changed} abi_changes={abiChanges} new_host={#delta.newHostRequirements} installed_bytes_delta={delta.installedBytesDelta} archive_bytes_delta={delta.archiveBytesDelta or 'unknown'}`)
+
+    if #delta.newHostRequirements > 0 then
+      print('FORGE_RUNTIME_NEW_HOST requirements=' .. table.concat(delta.newHostRequirements, ','))
+    end
+  end
+
+  local duplicates: { string } = {}
+  for identity in report.duplicateSonames do table.insert(duplicates, identity) end
+  table.sort(duplicates)
+  print(`FORGE_RUNTIME_INVENTORY elf={report.elfCount} symlinks={report.symlinkCount} installed_bytes={report.installedBytes} archive_bytes={report.archiveBytes or 0} duplicate_providers={#duplicates}`)
+  for _, identity in duplicates do
+    print(`FORGE_RUNTIME_DUPLICATE soname={identity} paths={table.concat(report.duplicateSonames[identity], ',')}`)
+  end
+end
+
+return table.freeze { run = run }

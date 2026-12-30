@@ -5,6 +5,7 @@ local process = require '@dream/process'
 local args = require '@forge/args'
 local planning = require '@forge/plan'
 local executor = require '@forge/execute'
+local runtime = require '@forge/runtime-command'
 
 local Help = [[
 OpenMW Forge — standalone Jess-native AlmaLinux 9 build tool
@@ -15,8 +16,10 @@ Commands:
   build      Prepare, configure, compile, test (optional) and package OpenMW
   pipeline   Build dependencies, then OpenMW, from one invocation
   package    Assemble package from an existing build tree
+  probes     Build the runtime smoke probes against an extracted SDK
   verify     Validate an existing dependency export and ABI
   smoke      Smoke test an OpenMW .tar.gz archive
+  inventory  Inspect a package tree or release archive without running it
   doctor     Check local prerequisites (no installation)
   help       Print this help
 
@@ -86,10 +89,27 @@ Usage: forge package --source DIR --build-dir DIR --deps-prefix DIR [OPTIONS]
   verify = [[verify: validate an existing vcpkg dependency export and ABI
 Usage: forge verify [--deps-output DIR]
 ]],
+  probes = [[probes: compile the runtime smoke probes with the OpenMW SDK
+Usage: forge probes --source DIR --output-dir DIR [--deps-prefix DIR] [OPTIONS]
+  Needs the SDK and Qt an earlier build extracted under --deps-prefix.
+  Pass the output directory to smoke with --runtime-probe-dir.
+]],
   smoke = [[smoke: validate archive safety, ELF ABI and packaged entry points
 Usage: forge smoke --archive FILE [--distros almalinux-9,ubuntu-24.04]
   Both the .x86_64 binary and user-facing POSIX launcher must execute.
   --with-qt additionally tests available OpenMW GUI programs.
+  --graphics-smoke adds rich host qualification on Debian 13 or Fedora.
+  --runtime-probe-dir DIR adds SDK-built functional probes to those images.
+  Clockwork on Debian 13 always qualifies the host Radeon ICD.
+]],
+  inventory = [[inventory: record file identities, ELF facts and candidate dependency edges
+Usage: forge inventory (--tree DIRECTORY | --archive FILE) --inventory-output FILE
+  --inventory-provenance FILE  Include staging provenance from outside the package
+  --inventory-host             Record relevant SONAMEs in the inspection host linker cache
+  --inventory-index FILE       Write a compact artifact comparison index
+  --inventory-profile NAME     Identify the release profile for comparisons
+  --inventory-baseline FILE --inventory-baseline-sha256 HEX
+                               Compare against a verified archive index
 ]],
   doctor = [[doctor: test the selected build environment, without installing
 Usage: forge doctor [--mode container --engine podman|docker | --mode local]
@@ -117,6 +137,11 @@ if options.command == 'version' then
   return
 end
 
+if options.command == 'inventory' then
+  runtime.run(options)
+  return
+end
+
 local internalWorker = string.sub(options.command, 1, 2) == '__'
 if internalWorker then options.command = string.sub(options.command, 3) end
 
@@ -136,6 +161,15 @@ options.build = absolute(options.build)
 options.deps = absolute(options.deps)
 options.output = absolute(options.output)
 options.depsOutput = absolute(options.depsOutput)
+options.runtimeProbeDir = absolute(options.runtimeProbeDir)
+if options.graphicsSmoke and (options.command ~= 'smoke' or options.distros == '') then
+  error('--graphics-smoke requires smoke with --distros')
+end
+
+if options.runtimeProbeDir ~= '' and not options.graphicsSmoke then
+  error('--runtime-probe-dir requires --graphics-smoke')
+end
+
 if options.archive ~= '' and string.sub(options.archive, 1, 8) ~= 'https://' then
   local absolute, failure = fs.absolute(options.archive)
   if absolute == nil then

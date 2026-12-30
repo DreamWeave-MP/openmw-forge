@@ -64,7 +64,7 @@ local function copy(source: string, destination: string)
   if not done then error(`copy {source}: {failure or 'unknown error'}`) end
 end
 
-local function tree(source: string, destination: string)
+local function tree(source: string, destination: string, onCopy: ((string, string) -> ())?)
   mkdir(destination)
   local found, message = fs.walk(source, { include = 'all', sort = true })
   if not found then error(`walk {source}: {message or 'unknown error'}`) end
@@ -83,6 +83,8 @@ local function tree(source: string, destination: string)
       if not ok then error(`symlink {output}: {problem or ''}`) end
     elseif kind == 'file' then copy(original, output)
     end
+
+    if onCopy then onCopy(relative, kind) end
   end
 end
 

@@ -22,21 +22,56 @@ end
 -- readelf --version-info contains both version DEFINITIONS and NEEDS. Only
 -- imported versions impose a minimum glibc/libstdc++ requirement on the host.
 -- Grepping the whole listing can misclassify a library's own exported tags.
-local function incompatibleNeed(info: string): (string?, string?, string?)
+export type VersionNeed = { provider: string?, name: string, flags: string?, index: number? }
+
+local function versionNeeds(info: string): { VersionNeed }
+  local result: { VersionNeed } = {}
   local inNeeds = false
+  local provider: string? = nil
   for line in info:gmatch('[^\r\n]+') do
     if line:find('Version needs section', 1, true) then
       inNeeds = true
-    elseif line:match('^Version .* section') then
+    elseif line:match('^Version .* section') or line:match('^Displaying notes')
+        or line:match('^Symbol table') then
       inNeeds = false
     elseif inNeeds then
-      for symbol, maximum in Ceilings do
-        local version = line:match('Name:%s*' .. symbol .. '_([%d%.]+)')
-        if version and newer(version, maximum) then
-          return symbol, version, maximum
-        end
+      provider = line:match('File:%s*(%S+)') or provider
+      local name = line:match('Name:%s*(%S+)')
+      if name then
+        table.insert(result, { provider = provider, name = name,
+          flags = line:match('Flags:%s*(.-)%s+Version:'),
+          index = tonumber(line:match('Version:%s*(%d+)') or '') })
       end
     end
+  end
+  return result
+end
+
+local function analyzeNeeds(needs: { VersionNeed }): ({ [string]: string }, { string }, { string })
+  local maxima: { [string]: string } = {}
+  local nonnumeric: { string }, violations: { string } = {}, {}
+  for _, need in needs do
+    local family, version = need.name:match('^(%w+)_([%d.]+)$')
+    if family and version and Ceilings[family] then
+      if not maxima[family] or newer(version, maxima[family]) then maxima[family] = version end
+
+      if newer(version, Ceilings[family]) and not table.find(violations, need.name) then
+        table.insert(violations, need.name)
+      end
+    elseif not version and need.name:match('^GLIBC') and not table.find(nonnumeric, need.name) then
+      table.insert(nonnumeric, need.name)
+    end
+  end
+
+  return maxima, nonnumeric, violations
+end
+
+local function incompatibleNeed(info: string): (string?, string?, string?)
+  local _, _, violations = analyzeNeeds(versionNeeds(info))
+  local first = violations[1]
+  if first then
+    local family, version = first:match('^(%w+)_(.+)$')
+    if family then return family, version, Ceilings[family] end
   end
   return nil, nil, nil
 end
@@ -73,4 +108,7 @@ local function scanAbi(root: string)
   print(`PASS {count} ELF files meet AlmaLinux 9 ABI ceilings`)
 end
 
-return table.freeze { scanAbi = scanAbi, isElf = isElf, newer = newer, incompatibleNeed = incompatibleNeed }
+return table.freeze {
+  scanAbi = scanAbi, isElf = isElf, newer = newer, incompatibleNeed = incompatibleNeed,
+  ceilings = table.freeze(Ceilings), versionNeeds = versionNeeds, analyzeNeeds = analyzeNeeds,
+}

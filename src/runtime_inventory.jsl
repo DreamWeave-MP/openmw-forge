@@ -1,0 +1,341 @@
+--!strict
+local fs = require '@dream/fs'
+local json = require '@jess/json'
+local bytes = require '@dream/bytes'
+local util = require '@forge/native-util'
+local abi = require '@forge/native-abi'
+local archive = require '@forge/native-archive'
+local elf = require '@forge/runtime-elf'
+local policy = require '@forge/runtime-policy'
+
+export type Origin = { category: string, component: string?, input: string, reason: string }
+export type Selection = { path: string, origin: Origin, decision: string }
+export type Provenance = {
+  schema: string, archiveSha256: string?, selections: { Selection }, features: { string },
+}
+export type Entry = {
+  path: string, kind: string, size: number, sha256: string?, target: string?,
+  resolved: string?, linkState: string?, elf: elf.Elf?, role: string?,
+  origin: Origin?, aliases: { string }?, providers: { [string]: { string } }?,
+  directConsumers: { string }?, transitiveConsumers: { string }?,
+  reachableFrom: { string }?, owner: string?, rationale: string?, validation: string?,
+}
+export type Need = { name: string, consumers: { string }, ownership: string }
+export type Finding = { path: string, code: string, detail: string }
+export type Report = {
+  schema: string, archiveSha256: string?, archiveBytes: number?,
+  entries: { Entry }, duplicateSonames: { [string]: { string } },
+  externalNeeds: { Need }, installedBytes: number, elfCount: number,
+  symlinkCount: number, ceilings: { [string]: string }, provenance: Provenance?,
+  graphEvidence: string, hostAvailability: { [string]: string }?,
+  declaredDynamicDependencies: { policy.Dynamic }, findings: { Finding }, features: { string },
+}
+
+local Schema = 'forge-runtime-inventory/v1'
+local ProvenanceSchema = 'forge-runtime-provenance/v1'
+local GraphEvidence = 'Candidate edges resolve against top-level lib filenames and internal aliases. They do not simulate ELF lookup scope or dlopen.'
+
+local function recordPaths(root: string): ({ Entry }, { string })
+  local walk, problem = fs.walk(root, { include = 'all', sort = true })
+  if not walk then error(problem or 'cannot enumerate runtime tree') end
+
+  local entries: { Entry } = {}
+  local objects: { string } = {}
+  for index, path in walk.paths do
+    local full = root .. '/' .. path
+    local stat = fs.lstat(full)
+    if not stat then error('runtime path disappeared: ' .. path) end
+    local kind = walk.kinds[index]
+    local entry: Entry = { path = path, kind = kind, size = if kind == 'dir' then 0 else stat.size }
+    if kind == 'file' then
+      entry.sha256 = util.sha256(full)
+      if abi.isElf(full) then table.insert(objects, path) end
+    elseif kind == 'symlink' then
+      entry.target = fs.readLink(full)
+      local resolved = fs.canonicalize(full)
+      if resolved and resolved:sub(1, #root + 1) == root .. '/' then
+        entry.resolved = resolved:sub(#root + 2)
+        entry.linkState = 'internal'
+      elseif resolved == root then
+        entry.resolved = '.'
+        entry.linkState = 'internal'
+      else
+        entry.linkState = if resolved then 'outside' else 'unresolved'
+      end
+    end
+
+    table.insert(entries, entry)
+  end
+  return entries, objects
+end
+
+local function add(map: { [string]: { string } }, key: string, value: string)
+  if not map[key] then map[key] = {} end
+  if not table.find(map[key], value) then table.insert(map[key], value) end
+end
+
+local function reachable(entries: { [string]: Entry }, path: string): ({ string }, { string })
+  local visited: { [string]: boolean } = { [path] = true }
+  local queue = table.clone(entries[path].directConsumers or {})
+  local consumers: { string }, roots: { string } = {}, {}
+  while #queue > 0 do
+    local name = table.remove(queue)
+    if not name or visited[name] then continue end
+
+    visited[name] = true
+    table.insert(consumers, name)
+    local consumer = entries[name]
+    if policy.reviewedRoot(consumer.path, consumer.role) then table.insert(roots, name) end
+    for _, parent in consumer.directConsumers or {} do table.insert(queue, parent) end
+  end
+
+  table.sort(consumers)
+  table.sort(roots)
+  return consumers, roots
+end
+
+local function collect(root: string, provenance: Provenance?, packageHash: string?, packageBytes: number?): Report
+  local canonical = fs.canonicalize(root)
+  if not canonical or canonical == '/' or not fs.isDir(canonical) then
+    error('invalid Forge runtime tree: ' .. root)
+  end
+
+  local origins: { [string]: Origin } = {}
+  if provenance then
+    if provenance.schema ~= ProvenanceSchema then error('unsupported runtime provenance schema') end
+
+    if packageHash ~= provenance.archiveSha256 then
+      error('runtime provenance does not identify the inspected archive or tree')
+    end
+
+    for _, selection in provenance.selections do
+      if selection.decision == 'selected' then origins[selection.path] = selection.origin end
+    end
+  end
+
+  local entries, objects = recordPaths(canonical)
+  if #objects == 0 then error('no ELF files in Forge runtime tree') end
+  local observed = elf.inspect(canonical, objects)
+  local files: { [string]: Entry } = {}
+  local named: { [string]: { string } }, sonames: { [string]: { string } } = {}, {}
+  local external: { [string]: { string } } = {}
+  local findings: { Finding } = {}
+  if provenance then
+    for _, selection in provenance.selections do
+      if selection.decision == 'shadowed-conflict' then
+        table.insert(findings, { path = selection.path, code = 'conflicting-staging-input',
+          detail = selection.origin.category .. '/' .. selection.origin.input })
+      end
+    end
+  end
+
+  local installedBytes = 0
+  local symlinks = 0
+  for _, entry in entries do
+    files[entry.path] = entry
+    entry.origin = origins[entry.path]
+    if entry.kind == 'file' then installedBytes += entry.size end
+    if entry.kind == 'symlink' then symlinks += 1 end
+
+    if entry.linkState and (entry.linkState ~= 'internal' or (entry.target or ''):match('^/')) then
+      table.insert(findings, { path = entry.path, code = 'unsafe-or-unresolved-link',
+        detail = (entry.target or '') .. ' (' .. entry.linkState .. ')' })
+    end
+
+    local object = observed[entry.path]
+    if not object then continue end
+
+    entry.elf = object
+    entry.role = if entry.path:match('^plugins/') or entry.path:match('^lib/osgPlugins%-') then 'plugin'
+      elseif not object.soname and (object.interpreter or object.type == 'EXEC') then 'executable'
+      else 'library'
+    local name = entry.path:match('^lib/([^/]+)$')
+    local identity = object.soname or name or fs.fileName(entry.path) or entry.path
+    entry.owner, entry.rationale, entry.validation = policy.ownership(identity, entry.path,
+      entry.role, if entry.origin then entry.origin.category else nil)
+    if entry.owner == 'unexpected' or entry.owner == 'host' or entry.owner == 'unclassified' then
+      table.insert(findings, { path = entry.path, code = 'ownership-' .. entry.owner,
+        detail = entry.rationale or identity })
+    end
+
+    entry.aliases, entry.directConsumers, entry.providers = {}, {}, {}
+    if object.soname then add(sonames, object.soname, entry.path) end
+    if name then add(named, name, entry.path) end
+  end
+
+  for _, entry in entries do
+    if not entry.resolved or not observed[entry.resolved] then continue end
+
+    local aliases = files[entry.resolved].aliases
+    if aliases then table.insert(aliases, entry.path) end
+    local name = entry.path:match('^lib/([^/]+)$')
+    if name then add(named, name, entry.resolved) end
+  end
+
+  for _, path in objects do
+    local providers = files[path].providers
+    for _, need in observed[path].needed do
+      local candidates = named[need]
+      if candidates and providers then
+        providers[need] = candidates
+        for _, candidate in candidates do
+          local consumers = files[candidate].directConsumers
+          if consumers and not table.find(consumers, path) then table.insert(consumers, path) end
+        end
+      else
+        add(external, need, path)
+      end
+    end
+  end
+
+  for _, path in objects do
+    local entry = files[path]
+    entry.transitiveConsumers, entry.reachableFrom = reachable(files, path)
+    if entry.role == 'library' and entry.reachableFrom and #entry.reachableFrom == 0 then
+      table.insert(findings, { path = path, code = 'no-static-root',
+        detail = 'No executable or plugin reaches this provider through candidate DT_NEEDED edges' })
+    end
+  end
+
+  local duplicateSonames: { [string]: { string } } = {}
+  for name, paths in sonames do
+    if #paths < 2 then continue end
+
+    local distinct: { string } = {}
+    for _, path in paths do
+      local alias = false
+      for _, provider in distinct do
+        if not fs.sameFile(canonical .. '/' .. path, canonical .. '/' .. provider) then continue end
+
+        alias = true
+        local aliases = files[provider].aliases
+        if aliases then table.insert(aliases, path) end
+        break
+      end
+
+      if not alias then table.insert(distinct, path) end
+    end
+
+    if #distinct > 1 then duplicateSonames[name] = distinct end
+  end
+
+  local needs: { Need } = {}
+  local features = if provenance then table.clone(provenance.features) else {}
+  for name, consumers in external do
+    local owner = policy.ownership(name, '', nil, nil)
+    table.insert(needs, { name = name, consumers = consumers, ownership = owner })
+    if owner == 'build-only' then
+      table.insert(findings, { path = consumers[1], code = 'build-only-runtime-need', detail = name })
+    end
+
+    if name == 'libvulkan.so.1' and table.find(consumers, 'openmw.x86_64')
+        and not table.find(features, 'vulkan') then table.insert(features, 'vulkan') end
+  end
+
+  for _, path in objects do
+    local aliases = files[path].aliases
+    if aliases then table.sort(aliases) end
+  end
+
+  table.sort(features)
+  table.sort(needs, function(left: Need, right: Need): boolean return left.name < right.name end)
+
+  table.sort(findings, function(left: Finding, right: Finding): boolean
+    if left.path ~= right.path then return left.path < right.path end
+    if left.code ~= right.code then return left.code < right.code end
+    return left.detail < right.detail
+  end)
+
+  return {
+    schema = Schema, archiveSha256 = packageHash, archiveBytes = packageBytes,
+    entries = entries, duplicateSonames = duplicateSonames, externalNeeds = needs,
+    installedBytes = installedBytes, elfCount = #objects, symlinkCount = symlinks,
+    ceilings = abi.ceilings, provenance = provenance, graphEvidence = GraphEvidence,
+    declaredDynamicDependencies = policy.dynamicDependencies, findings = findings, features = features,
+  }
+end
+
+local function fromArchive(path: string, provenance: Provenance?): Report
+  local temp = util.checked('mktemp', { '-d', '-t', 'forge-inventory.XXXXXXXX' }):match('^([^\r\n]+)')
+  if not temp then error('cannot allocate private inventory directory') end
+  local scratch: string = temp
+  -- Archive inspection and hashing may throw. Always release the private extraction.
+  local ok, result = pcall(function(): Report
+    local snapshot = scratch .. '/runtime.tar.gz'
+    util.copy(path, snapshot)
+    local stat = fs.stat(snapshot)
+    if not stat then error('cannot stat inventory archive') end
+
+    local hash = util.sha256(snapshot)
+    return collect(archive.extractPackage(snapshot, scratch .. '/extracted'), provenance, hash, stat.size)
+  end)
+
+  util.remove(scratch)
+  if not ok then error(tostring(result)) end
+  return result
+end
+
+local function readProvenance(path: string): Provenance
+  return json.decode(util.file(path)) :: Provenance
+end
+
+local function observeHost(report: Report)
+  local cache = util.checked('ldconfig', { '-p' }, nil, { LC_ALL = 'C' })
+  local available: { [string]: string } = {}
+  local relevant: { [string]: boolean } = {}
+  for _, need in report.externalNeeds do relevant[need.name] = true end
+
+  for _, entry in report.entries do
+    local identity = if entry.elf then entry.elf.soname else nil
+    if identity then relevant[identity] = true end
+  end
+
+  for name, path in cache:gmatch('%s+(%S+)%s+%([^\r\n]*x86%-64[^\r\n]*%)%s+=>%s+(%S+)') do
+    if relevant[name] and not available[name] then available[name] = path end
+  end
+  report.hostAvailability = available
+end
+
+-- Keep buffering bounded by one ELF record during JSON serialization. Publish
+-- only after closing the file successfully, so callers can safely retry.
+local function write(path: string, report: Report)
+  util.mkdir(fs.parent(path) or '.')
+  local temp = path .. '.pending-' .. bytes.toHex(bytes.random(8))
+  local writer, problem = fs.openWrite(temp, { exclusive = true })
+  if not writer then error(problem or 'cannot create inventory report') end
+
+  local output = writer
+  local function append(value: string)
+    local count, failure = output:write(value)
+    if count ~= #value then error(failure or 'short inventory write') end
+  end
+
+  -- JSON encoding or I/O may fail. Leave any previous report available.
+  local ok, failure = pcall(function()
+    local head = (table.clone(report) :: unknown) :: { [string]: unknown }
+    head.entries = nil
+    append(json.encodeTable(head):sub(1, -2) .. ',"entries":[\n')
+    for index, entry in report.entries do
+      append(json.encodeTable(entry) .. (if index < #report.entries then ',\n' else '\n'))
+    end
+
+    append(']}\n')
+  end)
+  local closed, closeProblem = output:close()
+  if not ok or not closed then
+    util.remove(temp)
+    error(tostring(failure or closeProblem))
+  end
+
+  local published, publishProblem = fs.replace(temp, path)
+  if not published then
+    util.remove(temp)
+    error(publishProblem or 'cannot publish inventory')
+  end
+end
+
+return table.freeze {
+  collect = collect, fromArchive = fromArchive, readProvenance = readProvenance, write = write,
+  observeHost = observeHost,
+  schema = Schema, provenanceSchema = ProvenanceSchema,
+}
