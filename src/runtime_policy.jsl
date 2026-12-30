@@ -167,6 +167,10 @@ local function exclusion(name: string, category: string, kind: string): string?
     return 'Host runtime ownership excludes this staged copy'
   end
 
+  if category == 'vcpkg' and name:match('^libpkgconf%.so') then
+    return 'pkg-config support is used by the SDK tooling and has no packaged runtime consumer'
+  end
+
   local expected = if kind == 'dir' then name:match('^osgPlugins%-') ~= nil else isLibraryFilename(name)
   if not expected then
     return 'Excluded incidental name outside the ELF runtime filename and plugin layouts'
