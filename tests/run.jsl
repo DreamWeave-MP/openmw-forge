@@ -294,7 +294,7 @@ suite.describe('packaged executable smoke contracts', function()
     local dockerfile = nativeSmoke.imageDockerfile('almalinux-9', true)
     test.expect(dockerfile).toBe('FROM docker.io/library/almalinux:9\n'
       .. 'RUN dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor '
-      .. 'libwayland-egl expat vulkan-loader\n')
+      .. 'libwayland-egl vulkan-loader\n')
     test.expect((string.find(dockerfile, 'vulkan-loader-devel', 1, true))).toBeNil()
     test.expect((string.find(dockerfile, 'mesa-vulkan-drivers', 1, true))).toBeNil()
 

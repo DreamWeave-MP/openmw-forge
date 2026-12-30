@@ -13,7 +13,7 @@ the target system. Run the launchers from the extracted distribution.
 | Owner | Components and requirements |
 | --- | --- |
 | Linux distribution | glibc and the compiler runtime, X11 and core XCB, Wayland clients, Vulkan and GL/EGL/GLX dispatch, vendor ICDs and DRI drivers, DRM/GBM, graphics-driver LLVM, audio backends, NSS/GSSAPI, and OpenSSL and the CA store where the Qt TLS backend needs them. Install the matching userspace driver for the display stack and GPU. |
-| Linux distribution | XCB DRI3 and Present must match the host graphics stack. Expat is also host-owned. Install `expat` on AlmaLinux, Fedora, Arch and Void, or `libexpat1` on Debian, Ubuntu and openSUSE. |
+| Linux distribution | XCB DRI3 and Present must match the host graphics stack. So must Expat, which Mesa's drivers load. Players don't install it: the distribution's graphics packages already depend on it. |
 | Forge | The matched Qt modules and supported platform/feature plugins, OpenSceneGraph and its plugins, SDL, OpenAL Soft, FFmpeg and other engine-specific SDK libraries. The engine and Qt currently use separate ICU ABI majors. |
 | Forge compatibility exceptions | Fontconfig, selected XCB extensions and xkbcommon, and shared libraries such as zlib, zstd, libxml2 and D-Bus are reviewed individually. Fontconfig reads host configuration and font data. A minimal system still needs a usable font and font configuration for the GUI. |
 | SDK only | Build tools and support libraries that lack a supported runtime consumer. Forge leaves vcpkg's `libpkgconf` in the SDK. Qt Designer and ICU tools/test candidates remain visible in inventory for further qualification. |
