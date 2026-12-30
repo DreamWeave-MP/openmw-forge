@@ -83,7 +83,7 @@ local DynamicDependencies: { Dynamic } = {
     mechanism = 'OSG registry', validation = 'decode known images and exercise advertised serializers' },
   { consumer = 'SDL2', targets = { 'host X11, Xi and Xcursor', 'host Wayland', 'host Vulkan loader' },
     feature = 'window/input/video', mechanism = 'SDL compiled dynamic backend',
-    validation = 'SDL config gate plus selected backend trace' },
+    validation = 'SDL config gate, selected backend and XInput2 version check' },
   { consumer = 'OpenAL Soft', targets = { 'host ALSA and its configuration/plugins', 'null backend' },
     feature = 'audio', mechanism = 'OpenAL backend selection', validation = 'null device and host ALSA loading' },
   { consumer = 'Vulkan and GL dispatch', targets = { 'host ICDs', 'GLVND vendor libraries', 'Mesa DRI modules' },

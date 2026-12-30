@@ -173,9 +173,9 @@ end
 
 local GraphicsImages: { [string]: { string } } = {
   ['debian-13'] = { '/usr/lib/x86_64-linux-gnu',
-    'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools mesa-utils libopengl0 libasound2t64 libpulse0 libpipewire-0.3-0t64 fontconfig fonts-dejavu-core xvfb xauth weston' },
+    'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools mesa-utils libopengl0 libasound2t64 libpulse0 libpipewire-0.3-0t64 fontconfig fonts-dejavu-core libxi6 libxcursor1 xvfb xauth weston' },
   ['fedora-latest'] = { '/usr/lib64',
-    'dnf install -y --setopt=install_weak_deps=False mesa-vulkan-drivers vulkan-tools glx-utils mesa-dri-drivers mesa-libEGL libglvnd-opengl alsa-lib pulseaudio-libs pipewire-libs fontconfig dejavu-sans-fonts xorg-x11-server-Xvfb xorg-x11-xauth weston' },
+    'dnf install -y --setopt=install_weak_deps=False mesa-vulkan-drivers vulkan-tools glx-utils mesa-dri-drivers mesa-libEGL libglvnd-opengl alsa-lib pulseaudio-libs pipewire-libs fontconfig dejavu-sans-fonts libXi libXcursor xorg-x11-server-Xvfb xorg-x11-xauth weston' },
 }
 
 local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string

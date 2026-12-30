@@ -18,6 +18,10 @@ the target system. Run the launchers from the extracted distribution.
 | Forge compatibility exceptions | Fontconfig, selected XCB extensions and xkbcommon, and shared libraries such as zlib, zstd, libxml2 and D-Bus are reviewed individually. Fontconfig reads host configuration and font data. A minimal system still needs a usable font and font configuration for the GUI. |
 | SDK only | Build tools and support libraries that lack a supported runtime consumer. Forge leaves vcpkg's `libpkgconf` in the SDK. Qt Designer and ICU tools/test candidates remain visible in inventory for further qualification. |
 
+SDL's X11 input and cursor support use the host `libXi.so.6` and
+`libXcursor.so.1`. The client packages are `libxi6` and `libxcursor1` on
+Debian and Ubuntu or `libXi` and `libXcursor` on Fedora and AlmaLinux.
+
 The separate minimum smoke and graphics image definitions in
 `src/native_smoke.jsl` give distro-specific package names. Install graphics
 and functional-test packages only in the graphics-enriched lane. Use the
@@ -95,8 +99,8 @@ to Forge's build or pipeline command. The probes are written to
 The graphics lane checks host RADV, ANV, Lavapipe, GLVND, EGL, GLX and the
 available Mesa DRI module. Probes use a software Vulkan device and GL context.
 They verify Qt XCB, Wayland and offscreen selection, plugin origin, glyphs,
-image decoding, SQLite and the TLS backend, SDL X11 and Wayland, OSG image,
-font and serializer discovery, and OpenAL null and ALSA playback. Certificate
+image decoding, SQLite and the TLS backend, SDL X11 with XInput2 and Wayland,
+OSG image, font and serializer discovery, and OpenAL null and ALSA playback. Certificate
 verification, GPU-specific rendering and real desktop/audio sessions require
 separate environments.
 
