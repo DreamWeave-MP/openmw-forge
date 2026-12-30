@@ -75,10 +75,21 @@ int exercise_icd(void) {
   util.copy(root .. '/old-' .. Families[1][1], sdk .. 'provider.so.0.0.bak')
   assert((fs.symlink('provider.so.0.0', sdk .. Families[1][1])))
   util.stream('ln', { sdk .. 'provider.so.0.0', sdk .. 'provider.so.0.1' })
+  -- systemd and OpenAL carry this note, and Ubuntu 24.04's readelf exits 1 because it doesn't know the type.
+  util.write(root .. '/noted.c', [[
+__asm__(".pushsection .note.dlopen, \"a\", %note\n .p2align 2\n .long 4, 4, 0x407c0c0a\n"
+  " .asciz \"FDO\"\n .long 0\n .popsection");
+int noted(void) { return 0; }
+]])
+  util.stream('cc', { '-shared', '-fPIC', '-Wl,--build-id', '-o', sdk .. 'libnoted.so', root .. '/noted.c' })
   local report = inventory.collect(root .. '/package')
   assert(#report.duplicateSonames[Families[1][1]] == 2, 'backup must be detected as a second ELF provider')
-  assert(report.symlinkCount == 1 and report.elfCount == 3, 'hard link and symlink must not add providers')
+  assert(report.symlinkCount == 1 and report.elfCount == 4, 'hard link and symlink must not add providers')
   print('PASS inventory distinguishes distinct ELF backups from hard links and symlinks')
+  local identified = any[for entry in report.entries =>
+    entry.path == 'lib/libnoted.so' and entry.elf ~= nil and entry.elf.buildId ~= nil]
+  assert(identified, 'an unknown note type must not hide the build ID')
+  print('PASS inventory reads build IDs beside note types readelf does not know')
 end
 
 local root = util.checked('mktemp', { '-d', '-t', 'forge-relocations.XXXXXXXX' }):match('^([^\r\n]+)')

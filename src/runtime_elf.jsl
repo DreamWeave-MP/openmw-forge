@@ -1,4 +1,5 @@
 --!strict
+local process = require '@dream/process'
 local util = require '@forge/native-util'
 local abi = require '@forge/native-abi'
 
@@ -37,7 +38,6 @@ local function parse(info: string): Elf
     machine = info:match('\n%s*Machine:%s*([^\n]+)') or '',
     type = info:match('\n%s*Type:%s*(%S+)') or '',
     encoding = info:match('\n%s*Data:%s*([^\n]+)') or '',
-    buildId = info:match('Build ID: (%x+)'),
     interpreter = info:match('%[Requesting program interpreter:%s*([^%]]+)%]'),
     soname = info:match('%(SONAME%)%s+[^\n]- %[(.-)%]'),
     rpath = info:match('%(RPATH%)%s+[^\n]- %[(.-)%]'),
@@ -71,28 +71,48 @@ local function parse(info: string): Elf
 end
 
 -- Use readelf's file headers to associate sections with the original operands.
+local function split(output: string, paths: { string }): { string }
+  if #paths == 1 then return { '\n' .. output } end
+
+  local sections: { string } = {}
+  local cursor = 1
+  for _, path in paths do
+    local start, stop = output:find('\nFile: ./' .. path .. '\n', cursor, true)
+    if not start or not stop then error('missing readelf output for ' .. path) end
+
+    local nextFile = output:find('\nFile: ', stop + 1, true)
+    table.insert(sections, output:sub(stop, if nextFile then nextFile - 1 else #output))
+    cursor = nextFile or #output + 1
+  end
+  return sections
+end
+
+-- binutils 2.42 prints every note, then exits 1 if it doesn't know a note's type. The dlopen notes
+-- in systemd and OpenAL do that, so only this call accepts 1.
+local function readNotes(root: string, operands: { string }): string
+  local result, failure = process.run('readelf', { '-W', '-n', '--', table.unpack(operands) },
+    { cwd = root, env = { LC_ALL = 'C' }, stdout = 'capture', stderr = 'capture' })
+  if not result then error('failed to launch readelf: ' .. (failure or 'unknown error')) end
+
+  if not result.success and result.code ~= 1 then
+    error(`readelf -n failed ({tostring(result.code or result.signal)}): {result.stderr or ''}`)
+  end
+  return result.stdout or ''
+end
+
 -- No DSO is opened by the dynamic loader.
 local function inspect(root: string, paths: { string }): { [string]: Elf }
   local result: { [string]: Elf } = {}
   for first = 1, #paths, BatchSize do
-    local last = math.min(#paths, first + BatchSize - 1)
-    local argv = { '-W', '-h', '-l', '-d', '-n', '-V', '--dyn-syms', '--' }
-    for index = first, last do table.insert(argv, './' .. paths[index]) end
-    local output = util.checked('readelf', argv, root, { LC_ALL = 'C' })
-    if first == last then
-      result[paths[first]] = parse('\n' .. output)
-      continue
-    end
-
-    local cursor = 1
-    for index = first, last do
-      local header = '\nFile: ./' .. paths[index] .. '\n'
-      local start, stop = output:find(header, cursor, true)
-      if not start or not stop then error('missing readelf output for ' .. paths[index]) end
-
-      local nextFile = output:find('\nFile: ', stop + 1, true)
-      result[paths[index]] = parse(output:sub(stop, if nextFile then nextFile - 1 else #output))
-      cursor = nextFile or #output + 1
+    local batch = table.move(paths, first, math.min(#paths, first + BatchSize - 1), 1, {})
+    local operands = [for path in batch => './' .. path]
+    local info = split(util.checked('readelf', { '-W', '-h', '-l', '-d', '-V', '--dyn-syms', '--', table.unpack(operands) },
+      root, { LC_ALL = 'C' }), batch)
+    local notes = split(readNotes(root, operands), batch)
+    for index, path in batch do
+      local elf = parse(info[index])
+      elf.buildId = notes[index]:match('Build ID: (%x+)')
+      result[path] = elf
     end
   end
   return result
