@@ -66,3 +66,6 @@ Use a diagnostic output path outside the package tree. The report includes SHA-2
 symlink targets, ELF headers, dynamic symbol bindings and version requirements. The dependency
 graph records candidates from package paths. Actual provider selection is observed separately by
 `smoke` in the target environment.
+
+For staging provenance, baseline comparison and graphics qualification, see
+[Linux runtime dependencies](@/home/docs/runtime-dependencies.md).
