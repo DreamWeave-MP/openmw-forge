@@ -104,6 +104,15 @@ OSG image, font and serializer discovery, and OpenAL null and ALSA playback. Cer
 verification, GPU-specific rendering and real desktop/audio sessions require
 separate environments.
 
+For a headless device-creation check on a machine with a real GPU, run the
+probe from the extracted package directory and select that driver's native
+manifest. This initializes the device without rendering a frame.
+
+```sh
+LD_LIBRARY_PATH="$PWD/lib" LD_BIND_NOW=1 VK_DRIVER_FILES=/path/to/native_icd.json \
+  /path/to/probes/forge-probe-vulkan --hardware
+```
+
 The relocation fixture reproduces the original XCB failure using tiny
 providers with the same SONAME as DRI3 or Present and either a missing DRI3
 import or a missing Present import. It verifies eager relocation fails for

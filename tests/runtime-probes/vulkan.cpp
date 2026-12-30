@@ -1,10 +1,15 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
-int main()
+int main(int argc, char** argv)
 {
+    const bool hardware = argc == 2 && std::string_view(argv[1]) == "--hardware";
+    if (argc != 1 && !hardware)
+        return 2;
+
     VkInstanceCreateInfo instanceInfo{};
     instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     VkInstance instance{};
@@ -21,7 +26,11 @@ int main()
     {
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(device, &properties);
-        if (properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU)
+        const bool preferred = hardware
+            ? properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+                || properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+            : properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+        if (!preferred)
             continue;
         uint32_t queueCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(device, &queueCount, nullptr);
@@ -49,10 +58,11 @@ int main()
             vkDestroyInstance(instance, nullptr);
             if (idle != VK_SUCCESS)
                 return 1;
-            std::printf("PASS Vulkan software device initialized: %s\n", properties.deviceName);
+            std::printf("PASS Vulkan %s device initialized: %s\n",
+                hardware ? "hardware" : "software", properties.deviceName);
             return 0;
         }
     }
     vkDestroyInstance(instance, nullptr);
-    return std::fprintf(stderr, "no software graphics queue\n"), 1;
+    return std::fprintf(stderr, "no %s graphics queue\n", hardware ? "hardware" : "software"), 1;
 }
