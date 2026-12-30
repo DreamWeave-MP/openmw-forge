@@ -381,6 +381,14 @@ check(auditContents:find(util.sha256(auditTree .. '/resources/data.txt'), 1, tru
   'runtime inventory must hash ordinary package files')
 check(invoke(auditArgs, empty).success and util.file(auditOutput) == auditContents,
   'runtime inventory is stable for the same bytes')
+local indexCollision = table.clone(auditArgs)
+table.insert(indexCollision, '--inventory-index')
+table.insert(indexCollision, scratch .. '/empty/../runtime-inventory.json')
+check(not invoke(indexCollision, empty).success and util.file(auditOutput) == auditContents,
+  'runtime index must not overwrite the inventory even through an alias')
+local inside = auditTree .. '/reports/inventory.json'
+check(not invoke({ 'inventory', '--tree', auditTree, '--inventory-output', inside }, empty).success
+  and not fs.exists(inside), 'inventory must not modify the package tree')
 
 local dry = invoke({ 'deps', '--dry-run' }, empty)
 check(dry.success, 'the standalone executable must plan without a workspace')
