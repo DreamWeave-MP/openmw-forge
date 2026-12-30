@@ -1,6 +1,7 @@
 --!strict
 -- Assemble and atomically publish a portable OpenMW distribution.
 local fs = require '@dream/fs'
+local json = require '@jess/json'
 local process = require '@dream/process'
 local util = require '@forge/native-util'
 local assets = require '@forge/assets'
@@ -9,8 +10,13 @@ local qt = require '@forge/native-qt'
 local artifacts = require '@forge/native-release-artifacts'
 local smoke = require '@forge/native-smoke'
 local args = require '@forge/args'
+local inventory = require '@forge/runtime-inventory'
+local policy = require '@forge/runtime-policy'
+local staging = require '@forge/runtime-staging'
+local archiveSafety = require '@forge/native-archive'
 
 type Options = args.Options
+type Selection = inventory.Selection
 
 local VulkanLicenseFiles = {
   'luau.txt', 'glslang.txt', 'spirv-headers.txt', 'spirv-tools.txt',
@@ -49,7 +55,7 @@ local function validateFeatureAssets(stage: string, source: string, options: Opt
   return true, nil
 end
 
-local function stageFeatureAssets(stage: string, source: string, options: Options): (boolean, string?)
+local function stageFeatureAssets(stage: string, source: string, options: Options, log: { Selection }?): (boolean, string?)
   local valid, reason = validateFeatureAssets(stage, source, options)
   if not valid then return false, reason end
 
@@ -57,8 +63,17 @@ local function stageFeatureAssets(stage: string, source: string, options: Option
     util.mkdir(stage .. '/licenses')
     for _, filename in VulkanLicenseFiles do
       util.copy(source .. '/files/licenses/' .. filename, stage .. '/licenses/' .. filename)
+      if log then
+        staging.record(log, 'licenses/' .. filename, { category = 'openmw-source',
+          input = 'files/licenses/' .. filename, reason = 'Clockwork license documentation' })
+      end
     end
+
     util.write(stage .. '/VULKAN-RUNTIME.txt', VulkanRuntimePolicy)
+    if log then
+      staging.record(log, 'VULKAN-RUNTIME.txt', { category = 'generated',
+        input = 'VulkanRuntimePolicy', reason = 'Clockwork host loader and ICD instructions' })
+    end
   end
   return true, nil
 end
@@ -76,28 +91,6 @@ local function binaryVersion(source: string): string
     table.insert(parts, value)
   end
   return table.concat(parts, '.')
-end
-
-local function addLibraries(source: string, target: string, matcher: (string) -> boolean)
-  if not fs.isDir(source) then return end
-
-  for _, name in util.list(source) do
-    if not matcher(name) then continue end
-
-    local from = source .. '/' .. name
-      local to = target .. '/' .. name
-      if not fs.exists(to) and not fs.lstat(to) then
-        local stat = fs.lstat(from)
-        if stat and stat.kind == 'symlink' then
-          local link, problem = fs.readLink(from)
-          if not link then error(problem or 'cannot read shared library symlink') end
-          local success, why = fs.symlink(link, to)
-          if not success then error(why or 'cannot create library symlink') end
-        elseif stat and stat.kind == 'dir' then util.tree(from, to)
-        elseif stat and stat.kind == 'file' then util.copy(from, to)
-        end
-      end
-  end
 end
 
 local function splitDebug(stage: string, debugRoot: string)
@@ -126,25 +119,25 @@ end
 -- proprietary or unrelated client libraries (for example Mimer SQL).
 -- Keep XCB, native Wayland and headless platform plugins, along with runtime
 -- image, input, TLS and graphics integrations. Every shipped ELF is audited.
-local QtRuntimePluginTypes = {
-  'platforms', 'egldeviceintegrations', 'xcbglintegrations',
-  'wayland-decoration-client', 'wayland-graphics-integration-client',
-  'wayland-shell-integration', 'imageformats', 'iconengines', 'styles',
-  'generic', 'platforminputcontexts', 'networkinformation', 'tls',
-}
-
-local function stageQtPlugins(source: string, target: string)
-  for _, kind in QtRuntimePluginTypes do
+local function stageQtPlugins(log: { Selection }, source: string, target: string, version: string)
+  for _, kind in policy.qtPluginDirectories do
     local directory = source .. '/' .. kind
-    if fs.isDir(directory) then util.tree(directory, target .. '/' .. kind) end
+    if not fs.isDir(directory) then continue end
+
+    local path = 'plugins/' .. kind
+    staging.copyTree(log, directory, target .. '/' .. path, path, {
+      category = 'qt', component = version, input = path, reason = 'Reviewed Qt runtime plugin directory',
+    })
   end
 
   -- The embedded Qt installation may contain SQL drivers for proprietary
   -- servers. SQLite is the only database driver we intentionally distribute.
   local sqlite = source .. '/sqldrivers/libqsqlite.so'
   if fs.isFile(sqlite) then
-    util.mkdir(target .. '/sqldrivers')
-    util.copy(sqlite, target .. '/sqldrivers/libqsqlite.so')
+    local path = 'plugins/sqldrivers/libqsqlite.so'
+    util.copy(sqlite, target .. '/' .. path)
+    staging.record(log, path, { category = 'qt', component = version,
+      input = path, reason = 'SQLite is the supported Qt SQL driver' })
   end
 end
 
@@ -165,47 +158,57 @@ local function package(options: Options)
   util.resetManaged(options.build .. '/package-staging')
   util.resetManaged(options.build .. '/package-staging-debug')
   util.mkdir(stage .. '/lib')
-  local count = 0
-  for _, app in {
-    'openmw', 'openmw-launcher', 'openmw-cs', 'openmw-wizard',
-    'openmw-iniimporter', 'openmw-essimporter', 'openmw-navmeshtool',
-    'openmw-bulletobjecttool', 'bsatool', 'esmtool', 'niftest',
-  } do
+  local log: { Selection } = {}
+  for _, app in policy.applications do
     if not fs.isFile(options.build .. '/' .. app) then continue end
 
-    count += 1
-      util.copy(options.build .. '/' .. app, stage .. '/' .. app .. '.x86_64')
-      -- Preserve the official OpenMW POSIX launcher, not a Forge orchestration script.
-      -- Install the launcher from the upstream template when building a distribution.
-      util.write(stage .. '/' .. app, assets['openmw/templates/runtime_wrapper.sh.in'])
+    util.copy(options.build .. '/' .. app, stage .. '/' .. app .. '.x86_64')
+    staging.record(log, app .. '.x86_64', { category = 'openmw-build', component = version,
+      input = app, reason = 'Reviewed OpenMW executable' })
+    util.write(stage .. '/' .. app, assets['openmw/templates/runtime_wrapper.sh.in'])
     util.stream('chmod', { '+x', stage .. '/' .. app })
+    staging.record(log, app, { category = 'generated', input = 'runtime_wrapper.sh.in',
+      reason = 'Portable application launcher' })
   end
 
   if not fs.isFile(stage .. '/openmw.x86_64') then error('required OpenMW executable not found in build directory') end
-  local depsLib = options.deps .. '/openmw-deps/installed/' .. options.triplet
-  local lib = depsLib .. (if options.buildType == 'Debug' and fs.isDir(depsLib .. '/debug/lib') then '/debug/lib' else '/lib')
-  addLibraries(lib, stage .. '/lib', function(name: string): boolean
-    return (name:find('.so', 1, true) ~= nil or name:match('^osgPlugins%-') ~= nil)
-      and not name:match('^libasound') and not name:match('^libatopology')
-  end)
+  local installed = options.deps .. '/openmw-deps/installed'
+  local depsLib = installed .. '/' .. options.triplet
+  local variant = if options.buildType == 'Debug' and fs.isDir(depsLib .. '/debug/lib') then 'debug/lib' else 'lib'
+  staging.addLibraries(log, depsLib .. '/' .. variant, stage, {
+    category = 'vcpkg', component = options.triplet, input = variant,
+    reason = 'SDK library or OpenSceneGraph plugin collected by the current package layout',
+  }, function(name: string): boolean
+    return name:find('.so', 1, true) ~= nil or name:match('^osgPlugins%-') ~= nil
+  end, staging.vcpkgOwners(installed, options.triplet))
   local qtRoot = qt.requireInstallation(options)
-  addLibraries(qtRoot .. '/lib', stage .. '/lib', function(name: string): boolean
+  staging.addLibraries(log, qtRoot .. '/lib', stage, {
+    category = 'qt', component = options.qtVersion, input = 'lib',
+    reason = 'Qt SDK module or matching ICU provider',
+  }, function(name: string): boolean
     return name:match('^libQt6.+%.so') ~= nil or name:match('^libicu.+%.so') ~= nil
   end)
 
-  stageQtPlugins(qtRoot .. '/plugins', stage .. '/plugins')
+  stageQtPlugins(log, qtRoot .. '/plugins', stage, options.qtVersion)
   local system = if fs.isDir('/usr/lib64') then '/usr/lib64' elseif fs.isDir('/usr/lib/x86_64-linux-gnu') then '/usr/lib/x86_64-linux-gnu' else '/usr/lib'
-  addLibraries(system, stage .. '/lib', function(name: string): boolean
+  staging.addLibraries(log, system, stage, { category = 'builder-rpm', input = 'lib',
+    reason = 'Retained XCB or xkbcommon compatibility provider for Qt' }, function(name: string): boolean
     return name:match('^libxcb%-.*%.so') ~= nil or name:match('^libxkbcommon.*%.so') ~= nil
   end)
 
   if not fs.isDir(options.build .. '/resources') then error('missing OpenMW resources directory') end
-  util.tree(options.build .. '/resources', stage .. '/resources')
-  local featureAssetsValid, featureAssetsError = stageFeatureAssets(stage, options.source, options)
+
+  staging.copyTree(log, options.build .. '/resources', stage .. '/resources', 'resources', {
+    category = 'openmw-build', input = 'resources', reason = 'OpenMW runtime resources staged by CMake',
+  })
+  local featureAssetsValid, featureAssetsError = stageFeatureAssets(stage, options.source, options, log)
   if not featureAssetsValid then error(featureAssetsError or 'profile runtime assets are incomplete') end
 
   for _, file in { 'defaults.bin', 'defaults-cs.bin', 'gamecontrollerdb.txt' } do
-    if fs.isFile(options.build .. '/' .. file) then util.copy(options.build .. '/' .. file, stage .. '/' .. file) end
+    if not fs.isFile(options.build .. '/' .. file) then continue end
+
+    util.copy(options.build .. '/' .. file, stage .. '/' .. file)
+    staging.record(log, file, { category = 'openmw-build', input = file, reason = 'Defaults or controller data' })
   end
   local cfg = options.build .. '/openmw.cfg'
   if fs.isFile(cfg) then
@@ -216,30 +219,51 @@ local function package(options: Options)
       contents = contents:gsub('data%-local="%?userdata%?data"', 'data-local=userdata/data')
     end
     util.write(stage .. '/openmw.cfg', contents)
+    staging.record(log, 'openmw.cfg', { category = 'generated', input = 'openmw.cfg',
+      reason = if options.portable then 'Portable configuration paths' else 'OpenMW runtime configuration' })
   end
 
   local docs: { [string]: string } = {
     ['CHANGELOG.md'] = 'CHANGELOG.txt', ['LICENSE'] = 'LICENSE.txt', ['README.md'] = 'README.md',
   }
 
-  for original, renamed in docs do
-    if fs.isFile(options.source .. '/' .. original) then util.copy(options.source .. '/' .. original, stage .. '/' .. renamed) end
+  for _, original in { 'CHANGELOG.md', 'LICENSE', 'README.md' } do
+    if not fs.isFile(options.source .. '/' .. original) then continue end
+
+    local renamed = docs[original]
+    util.copy(options.source .. '/' .. original, stage .. '/' .. renamed)
+    staging.record(log, renamed, { category = 'openmw-source', input = original, reason = 'Package documentation' })
   end
 
   for _, path in { 'files/launcher/images/openmw.png', 'files/opencs/openmw-cs.png' } do
-    if fs.isFile(options.source .. '/' .. path) then
-      util.copy(options.source .. '/' .. path, stage .. '/' .. (fs.fileName(path) or path))
-    end
+    if not fs.isFile(options.source .. '/' .. path) then continue end
+
+    local filename = fs.fileName(path) or path
+    util.copy(options.source .. '/' .. path, stage .. '/' .. filename)
+    staging.record(log, filename, { category = 'openmw-source', input = path, reason = 'Application icon' })
   end
+
   util.write(stage .. '/README.packagecontents.txt', assets['openmw/templates/README.packagecontents.txt'])
+  staging.record(log, 'README.packagecontents.txt', { category = 'generated',
+    input = 'README.packagecontents.txt', reason = 'Portable package instructions' })
+
   if provenance ~= '' then
     util.write(stage .. '/FORGE_BUILD_SOURCE.txt', 'repository=' .. util.file(marker)
       .. 'ref=' .. util.file(options.source .. '/.git/forge-ref')
       .. 'revision=' .. util.file(options.source .. '/.git/forge-revision'))
+    staging.record(log, 'FORGE_BUILD_SOURCE.txt', { category = 'generated',
+      input = 'Forge source markers', reason = 'Source revision identity' })
   end
+
+  -- The diagnostic is outside the archive root and never enters player files.
+  local diagnostic: inventory.Provenance = {
+    schema = inventory.provenanceSchema, selections = log, features = options.requiredFeatures,
+  }
+  util.write(options.build .. '/package-staging/runtime-provenance.json', json.encodeTable(diagnostic) .. '\n')
 
   if options.stageOnly then print('Staged OpenMW package at ' .. stage) return end
 
+  archiveSafety.validateExtractedLinks(stage)
   if options.buildType ~= 'Debug' then
     util.mkdir(debugRoot)
     splitDebug(stage, debugRoot)
@@ -250,6 +274,9 @@ local function package(options: Options)
   artifacts.publish(options.output, name, options.build .. '/package-staging',
     options.build .. '/package-staging-debug', options.buildType ~= 'Debug')
   local archive = options.output .. '/' .. name .. '.tar.gz'
+  diagnostic.archiveSha256 = util.sha256(archive)
+  util.write(options.output .. '/.forge-runtime/' .. name .. '.provenance.json',
+    json.encodeTable(diagnostic) .. '\n')
   print('OpenMW package: ' .. archive)
 end
 

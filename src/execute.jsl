@@ -21,7 +21,8 @@ local function preflight(options: Options): (boolean, string?)
   -- Build assets are embedded in the standalone Jess executable.
   -- Source checkouts are no longer needed for the build tool itself.
 
-  if options.repo == '' and (options.command == 'build' or options.command == 'package' or options.command == 'pipeline') then
+  if options.repo == '' and (options.command == 'build' or options.command == 'package' or options.command == 'pipeline'
+    or options.command == 'probes') then
     local ok, message = required(options.source .. '/CMakeLists.txt')
     if not ok then
       return false, message
@@ -295,6 +296,7 @@ end
 
 local function execute(plan: Plan, options: Options): (boolean, string?)
   local needsBuild = options.command == 'build' or options.command == 'package' or options.command == 'pipeline'
+    or options.command == 'probes'
   if not needsBuild then return executeUnlocked(plan, options) end
   local safe, problem = guardPreflight(options)
   if not safe then return false, problem end
@@ -317,7 +319,8 @@ local function executeWorker(options: Options): (boolean, string?)
     return true, nil
   end
 
-  if options.command == 'build' or options.command == 'package' or options.command == 'deps' then
+  if options.command == 'build' or options.command == 'package' or options.command == 'deps'
+    or options.command == 'probes' then
     return withResourceLocks(options, action)
   end
   return action()

@@ -34,9 +34,17 @@ default_target = "forge"
 "@forge/native-archive" = "src/native_archive.jsl"
 "@forge/native-abi" = "src/native_abi.jsl"
 
+"@forge/runtime-elf" = "src/runtime_elf.jsl"
+"@forge/runtime-inventory" = "src/runtime_inventory.jsl"
+"@forge/runtime-command" = "src/runtime_command.jsl"
+"@forge/runtime-policy" = "src/runtime_policy.jsl"
+"@forge/runtime-staging" = "src/runtime_staging.jsl"
+"@forge/runtime-host" = "src/runtime_host.jsl"
+"@forge/runtime-diff" = "src/runtime_diff.jsl"
+
 [[layer]]
 id = "openmw.forge"
-exports = ["@forge/uberbranch-config", "@forge/release-profiles", "@forge/uberbranch", "@forge/source", "@forge/args", "@forge/plan", "@forge/execute", "@forge/config", "@forge/native-util", "@forge/native-assets", "@forge/assets", "@forge/native", "@forge/native-deps", "@forge/native-vcpkg-python", "@forge/native-sdk-cache", "@forge/native-tree-integrity", "@forge/native-openmw", "@forge/native-feature-gate", "@forge/native-qt", "@forge/native-package", "@forge/native-release-artifacts", "@forge/native-smoke", "@forge/native-archive", "@forge/native-abi"]
+exports = ["@forge/uberbranch-config", "@forge/release-profiles", "@forge/uberbranch", "@forge/source", "@forge/args", "@forge/plan", "@forge/execute", "@forge/config", "@forge/native-util", "@forge/native-assets", "@forge/assets", "@forge/native", "@forge/native-deps", "@forge/native-vcpkg-python", "@forge/native-sdk-cache", "@forge/native-tree-integrity", "@forge/native-openmw", "@forge/native-feature-gate", "@forge/native-qt", "@forge/native-package", "@forge/native-release-artifacts", "@forge/native-smoke", "@forge/native-archive", "@forge/native-abi", "@forge/runtime-elf", "@forge/runtime-inventory", "@forge/runtime-command", "@forge/runtime-policy", "@forge/runtime-staging", "@forge/runtime-host", "@forge/runtime-diff"]
 
 [targets.forge]
 kind = "command"

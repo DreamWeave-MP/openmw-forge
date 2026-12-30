@@ -6,6 +6,7 @@ local util = require '@forge/native-util'
 local archive = require '@forge/native-archive'
 local abi = require '@forge/native-abi'
 local args = require '@forge/args'
+local host = require '@forge/runtime-host'
 
 type Options = args.Options
 
@@ -153,17 +154,30 @@ end
 -- Qt GUI tools need GL/EGL/GLib and may transitively need Kerberos GSSAPI
 -- through QtNetwork. Keep explicit runtime packages in minimal smoke images:
 -- dependency-closure preflight below catches further missing SONAMEs at once.
+-- Expat is left out on purpose: the graphics stack brings it, and these images prove that.
+-- Void's libglvnd pulls in no driver, so its image names the Expat that Mesa, Xorg and D-Bus bring.
 -- Fully qualified: podman refuses a short name when it has no terminal to ask which registry.
 local DistroImages: { [string]: { string } } = {
-  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
-  ['debian-12'] = { 'docker.io/library/debian:12', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['fedora-latest'] = { 'docker.io/library/fedora:latest', 'dnf install -y mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
+  ['almalinux-9'] = { 'docker.io/library/almalinux:9', 'dnf install -y --setopt=install_weak_deps=False mesa-libGL libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
+  ['debian-12'] = { 'docker.io/library/debian:12', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['debian-13'] = { 'docker.io/library/debian:trixie', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['ubuntu-22.04'] = { 'docker.io/library/ubuntu:22.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['ubuntu-24.04'] = { 'docker.io/library/ubuntu:24.04', 'apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 libglib2.0-0t64 libgssapi-krb5-2 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
+  ['fedora-latest'] = { 'registry.fedoraproject.org/fedora:latest', 'dnf install -y --setopt=install_weak_deps=False libglvnd-glx libglvnd-egl glib2 krb5-libs libwayland-cursor libwayland-egl', 'vulkan-loader' },
   ['archlinux'] = { 'docker.io/library/archlinux:latest', 'pacman -Sy --noconfirm --needed libglvnd glib2 krb5 wayland', 'vulkan-icd-loader' },
   ['opensuse-tumbleweed'] = { 'docker.io/opensuse/tumbleweed', 'zypper --non-interactive install Mesa-libGL1 Mesa-libEGL1 libglib-2_0-0 krb5 libwayland-cursor0 libwayland-egl1', 'libvulkan1' },
-  ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland', 'vulkan-loader' },
+  ['voidlinux'] = { 'ghcr.io/void-linux/void-glibc-full:latest', 'xbps-install -Sy libglvnd glib mit-krb5-libs wayland expat', 'vulkan-loader' },
+}
+
+local function needsMesaAudit(tag: string, vulkanRuntime: boolean?): boolean
+  return tag == 'debian-13' and vulkanRuntime == true
+end
+
+local GraphicsImages: { [string]: { string } } = {
+  ['debian-13'] = { '/usr/lib/x86_64-linux-gnu',
+    'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers vulkan-tools mesa-utils libopengl0 libasound2t64 libpulse0 libpipewire-0.3-0t64 fontconfig fonts-dejavu-core libxi6 libxcursor1 xvfb xauth weston' },
+  ['fedora-latest'] = { '/usr/lib64',
+    'dnf install -y --setopt=install_weak_deps=False mesa-vulkan-drivers vulkan-tools glx-utils mesa-dri-drivers mesa-libEGL libglvnd-opengl alsa-lib pulseaudio-libs pipewire-libs fontconfig dejavu-sans-fonts libXi libXcursor xorg-x11-server-Xvfb xorg-x11-xauth weston' },
 }
 
 local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string
@@ -172,6 +186,18 @@ local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string
   local install = image[2]
   if vulkanRuntime then install ..= ' ' .. image[3] end
   return `FROM {image[1]}\nRUN {install}\n`
+end
+
+local function graphicsDockerfile(tag: string, minimalTag: string, extended: boolean): string
+  local graphics = GraphicsImages[tag]
+  if not graphics then error('no graphics qualification image for ' .. tag) end
+  local install = if extended then graphics[2]
+    else 'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers'
+  return `FROM {minimalTag}\nRUN {install}\n`
+end
+
+local function minimalImageTag(distro: string, vulkan: boolean): string
+  return 'openmw-forge-smoke:' .. distro .. (if vulkan then '-vulkan' else '')
 end
 
 -- Check the actual dynamic-linker closure *inside* each smoke distro before
@@ -270,6 +296,50 @@ local function closureCommand(imageTag: string, volume: string,
 
   for index = from, last do table.insert(command, entries[index]) end
   return command
+end
+
+-- The Vulkan loader opens the host ICD at runtime, outside the package ELF
+-- closure. Resolve its functions too, with the same library path as OpenMW.
+local function mesaCommand(imageTag: string, volume: string): { string }
+  return host.command(imageTag, volume, { 'ldd', '-r', '/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so' })
+end
+
+local function graphicsAudit(options: Options, tag: string, stageVolume: string,
+  minimalTag: string, extended: boolean): { string }
+  local config = GraphicsImages[tag]
+  if not config then error('graphics qualification unavailable for ' .. tag) end
+  local suffix = if extended then '-graphics' else '-radv'
+  local dir = options.root .. '/work/forge-smoke-images/' .. tag .. suffix
+  -- Extend the exact minimal image whose closure already passed.
+  util.mkdir(dir)
+  util.write(dir .. '/Dockerfile', graphicsDockerfile(tag, minimalTag, extended))
+  local imageTag = minimalTag .. suffix
+  util.stream(options.engine, { 'build', '-t', imageTag, '-f', dir .. '/Dockerfile', dir })
+
+  if not extended then
+    local problems = host.check(options.engine, imageTag, stageVolume, tag, config[1] .. '/libvulkan_radeon.so', true)
+    if #problems == 0 then print(`PASS {tag}: Mesa RADV relocations`) end
+    return problems
+  end
+
+  local issues: { string } = {}
+  for _, name in { 'libvulkan_radeon.so', 'libvulkan_intel.so', 'libvulkan_lvp.so',
+    'libEGL.so.1', 'libGLX.so.0', 'libOpenGL.so.0', 'libEGL_mesa.so.0', 'libGLX_mesa.so.0', 'dri/swrast_dri.so',
+    'libasound.so.2', 'libpulse.so.0', 'libpipewire-0.3.so.0', 'libdbus-1.so.3', 'libfontconfig.so.1' } do
+    local optional = name:match('^libpulse') ~= nil or name:match('^libpipewire') ~= nil
+    for _, problem in host.check(options.engine, imageTag, stageVolume, tag,
+      config[1] .. '/' .. name, true, optional) do table.insert(issues, problem) end
+  end
+
+  for _, issue in host.lavapipe(options.engine, imageTag, stageVolume, tag) do table.insert(issues, issue) end
+
+  if options.runtimeProbeDir ~= '' then
+    local probes = options.runtimeProbeDir .. ':/probes:ro' .. (if options.engine == 'podman' then ',z' else '')
+    for _, issue in host.functional(options.engine, imageTag, stageVolume, probes, tag) do
+      table.insert(issues, issue)
+    end
+  end
+  return issues
 end
 
 local function auditDistroClosure(engine: string, imageTag: string, volume: string,
@@ -424,17 +494,18 @@ local function multiSmoke(options: Options, staging: string)
   -- dependency set for all distros before starting any smoke executable.
   local volume = staging .. ':/pkg:ro' .. (if options.engine == 'podman' then ',z' else '')
   local entries = closureEntries(staging)
+  local vulkanRuntime = table.find(options.requiredFeatures, 'vulkan') ~= nil
   for _, tag in selected do
     local buildDir = options.root .. '/work/forge-smoke-images/' .. tag
     util.mkdir(buildDir)
-    util.write(buildDir .. '/Dockerfile', imageDockerfile(tag, table.find(options.requiredFeatures, 'vulkan') ~= nil))
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    util.write(buildDir .. '/Dockerfile', imageDockerfile(tag, vulkanRuntime))
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     util.stream(options.engine, { 'build', '-t', imageTag, '-f', buildDir .. '/Dockerfile', buildDir })
   end
 
   local missing: { string } = {}
   for _, tag in selected do
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     local problems = auditDistroClosure(options.engine, imageTag, volume, tag, entries)
     for _, problem in problems do table.insert(missing, tag .. ': ' .. problem) end
   end
@@ -446,7 +517,7 @@ local function multiSmoke(options: Options, staging: string)
   end
 
   for _, tag in selected do
-    local imageTag = 'openmw-forge-smoke:' .. tag
+    local imageTag = minimalImageTag(tag, vulkanRuntime)
     local count = 0
     local names = {
       'openmw', 'openmw-iniimporter', 'openmw-essimporter', 'openmw-navmeshtool',
@@ -472,51 +543,25 @@ local function multiSmoke(options: Options, staging: string)
 
     if count == 0 then error('no binaries available for distro smoke tests') end
   end
-end
 
--- Extract a published release archive into an independently owned directory.
--- Unlike the native builder's package-staging tree, this directory survives
--- the build process. Its contents and symlinks are inspected before use.
-local function extractPackage(archivePath: string, destination: string): string
-  local paths = archive.listTar(archivePath)
-  local top = paths[1]:match('^[^/]+') or ''
-  if not archive.isSafeName(top) then error('unsafe archive root') end
+  local graphicsProblems: { string } = {}
+  local ranGraphics = false
+  for _, tag in selected do
+    local extended = options.graphicsSmoke and GraphicsImages[tag] ~= nil
+    if not extended and not needsMesaAudit(tag, vulkanRuntime) then continue end
 
-  for _, path in paths do
-    if path ~= top and path:sub(1, #top + 1) ~= top .. '/' then
-      error('archive contains more than one package root: ' .. path)
+    ranGraphics = ranGraphics or extended
+    for _, problem in graphicsAudit(options, tag, volume, minimalImageTag(tag, vulkanRuntime), extended) do
+      table.insert(graphicsProblems, problem)
     end
   end
 
-  util.resetManaged(destination)
-  util.stream('tar', { 'xzf', archivePath, '-C', destination })
-  -- No other top-level directory or file may appear after extraction. The
-  -- only permitted extra file is the Forge-managed ownership marker.
-  for _, name in util.list(destination) do
-    if name ~= '.openmw-forge-managed' and name ~= top then
-      error('archive extracted an unexpected top-level entry: ' .. name)
-    end
-  end
-
-  local walk, problem = fs.walk(destination, { include = 'all', sort = true })
-  if not walk then error(problem or 'cannot inspect extracted archive') end
-  local canonical = fs.canonicalize(destination)
-  if not canonical then error('cannot resolve package extraction directory') end
-
-  for index, relative in walk.paths do
-    if walk.kinds[index] ~= 'symlink' then continue end
-    local resolved = fs.canonicalize(destination .. '/' .. relative)
-    if not resolved or (resolved ~= canonical and resolved:sub(1, #canonical + 1) ~= canonical .. '/') then
-      error('archive has escaping or dangling symbolic link: ' .. relative)
-    end
-  end
-  local staging = destination .. '/' .. top
-  if not fs.isDir(staging) then error('archive does not have a single package root') end
-  return staging
+  if options.graphicsSmoke and not ranGraphics then error('--graphics-smoke requires Debian 13 or Fedora in --distros') end
+  if #graphicsProblems > 0 then error('host compatibility failed:\n' .. table.concat(graphicsProblems, '\n')) end
 end
 
 local function smokeUnlocked(options: Options)
-  local staging = extractPackage(options.archive, options.root .. '/work/forge-smoke')
+  local staging = archive.extractPackage(options.archive, options.root .. '/work/forge-smoke')
   abi.scanAbi(staging)
   if options.distros == '' then smokeBinaries(staging, options.withQt)
   else multiSmoke(options, staging) end
@@ -539,10 +584,13 @@ local function smoke(options: Options)
 end
 
 return table.freeze {
-  smoke = smoke, extractPackage = extractPackage, smokeBinaries = smokeBinaries, validateHelpResult = validateHelpResult,
+  smoke = smoke, extractPackage = archive.extractPackage, smokeBinaries = smokeBinaries,
+  validateHelpResult = validateHelpResult,
   validateBoundedResult = validateBoundedResult, imageDockerfile = imageDockerfile,
+  graphicsDockerfile = graphicsDockerfile,
   runDistroCommand = runDistroCommand, smokeInvocationArgs = smokeInvocationArgs,
   closureEntries = closureEntries, closureProblems = closureProblems,
+  mesaCommand = mesaCommand,
   closureCommand = closureCommand, auditDistroClosure = auditDistroClosure,
   summarizeClosureFailures = summarizeClosureFailures,
 }

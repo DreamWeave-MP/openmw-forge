@@ -125,16 +125,55 @@ local function buildOnlyArgs(settings: Profile, output: string, resolvedSha: str
   return command
 end
 
-local function smokeArgs(settings: Profile, archive: string): { string }?
+local function smokeArgs(settings: Profile, archive: string, extended: boolean?, probes: string?): { string }?
   if not settings.testPolicy.packageSmoke then return nil end
-  local command = { 'smoke', '--archive', archive, '--engine', 'docker', '--distros', settings.distros }
+  local distros = settings.distros
+  if extended then
+    local selected: { [string]: boolean } = {}
+    for distro in distros:gmatch('[^,]+') do selected[distro] = true end
+
+    for _, distro in { 'ubuntu-22.04', 'debian-13', 'fedora-latest' } do
+      if not selected[distro] then distros ..= ',' .. distro end
+    end
+  end
+
+  local command = { 'smoke', '--archive', archive, '--engine', 'docker', '--distros', distros }
   if settings.testPolicy.qtSmoke then table.insert(command, '--with-qt') end
 
   if settings.features.vulkan then
     table.insert(command, '--require-feature')
     table.insert(command, 'vulkan')
   end
+
+  if extended then table.insert(command, '--graphics-smoke') end
+
+  if probes then
+    table.insert(command, '--runtime-probe-dir')
+    table.insert(command, probes)
+  end
   return command
+end
+
+local function recordRuntimeReport(binary: string, root: string, main: string, profile: string,
+  directory: string, inputs: string)
+  local path = fs.fileName(main) or ''
+  local archiveName = path:gsub('%.tar%.gz$', '')
+  local provenance = inputs .. '/' .. archiveName .. '.provenance.json'
+  local command = { 'inventory', '--archive', main, '--inventory-profile', profile,
+    '--inventory-output', directory .. '/inventory.json', '--inventory-index', directory .. '/index.json',
+    '--inventory-provenance', provenance }
+  local baseline = process.env('FORGE_RUNTIME_BASELINE') or ''
+  local baselineHash = process.env('FORGE_RUNTIME_BASELINE_SHA256') or ''
+  if baseline ~= '' or baselineHash ~= '' then
+    if baseline == '' or baselineHash == '' then error('runtime baseline requires an index and its SHA-256') end
+    table.insert(command, '--inventory-baseline')
+    table.insert(command, baseline)
+    table.insert(command, '--inventory-baseline-sha256')
+    table.insert(command, baselineHash)
+  end
+
+  util.stream(binary, command, root)
+  print('FORGE_RUNTIME_BASELINE index_sha256=' .. util.sha256(directory .. '/index.json'))
 end
 
 local function isMainTarball(name: string): boolean
@@ -359,6 +398,30 @@ local function publishArtifacts(directory: string, root: string, settings: Profi
   publish(settings, root, publishFiles, notes)
 end
 
+-- Runs beside publication, on the exact files it publishes. The release gate stays in the build:
+-- a rolling distro image that breaks here reports a failure without holding a release back.
+local function qualifyRuntime(directory: string, root: string, binary: string, settings: Profile, report: boolean)
+  local main = verifyArtifacts(directory, settings)[1]
+  local inputs = process.env('FORGE_RUNTIME_INPUTS') or ''
+  if inputs == '' then error('runtime qualification requires FORGE_RUNTIME_INPUTS') end
+  if not fs.isFile(binary) then error('compiled Forge executable missing: ' .. binary) end
+
+  if report then
+    local destination = process.env('FORGE_RUNTIME_REPORT_DIR') or ''
+    if destination == '' then error('runtime inventory requires FORGE_RUNTIME_REPORT_DIR') end
+    recordRuntimeReport(binary, root, main, settings.id, destination, inputs)
+    return
+  end
+
+  -- Host driver checks need no probes, so they still run when the probes failed to build.
+  local probes = inputs .. '/probes'
+  local built = fs.isDir(probes)
+  local smoke = smokeArgs(settings, main, true, if built then probes else nil)
+  if smoke then util.stream(binary, smoke, root) end
+  if not built then error('runtime probes are missing: host checks passed, functional checks did not run') end
+  print('PASS extended runtime qualification ' .. main)
+end
+
 local function run(argv: { string })
   local root, failure = fs.cwd()
   if not root then error(failure or 'cannot determine repository root') end
@@ -367,6 +430,8 @@ local function run(argv: { string })
   local profileOptionSeen = false
   local publishDirectory: string? = nil
   local verifyDirectory: string? = nil
+  local qualifyDirectory: string? = nil
+  local inventoryDirectory: string? = nil
   local scan = 1
   while scan <= #argv do
     if argv[scan] == '--release-profile' then
@@ -394,6 +459,16 @@ local function run(argv: { string })
       if not verifyDirectory or verifyDirectory == '' then
         error('usage: --verify-artifacts /absolute/candidate/dir [--release-profile id]')
       end
+    elseif argv[scan] == '--qualify-artifacts' or argv[scan] == '--inventory-artifacts' then
+      local mode = argv[scan]
+      if qualifyDirectory or inventoryDirectory then error('select one runtime qualification mode once') end
+      scan += 1
+      local directory = argv[scan]
+      if not directory or directory == '' then
+        error(`usage: {mode} /absolute/candidate/dir [--release-profile id]`)
+      end
+
+      if mode == '--qualify-artifacts' then qualifyDirectory = directory else inventoryDirectory = directory end
     end
     scan += 1
   end
@@ -401,7 +476,10 @@ local function run(argv: { string })
   local profilesValid, profilesReason = validateProfiles()
   if not profilesValid then error(profilesReason or 'invalid release profiles') end
 
-  if publishDirectory and verifyDirectory then error('publish and verify artifact modes are mutually exclusive') end
+  local runtimeDirectory = qualifyDirectory or inventoryDirectory
+  if (publishDirectory and verifyDirectory) or (runtimeDirectory and (publishDirectory or verifyDirectory)) then
+    error('publish, verify and runtime qualification artifact modes are mutually exclusive')
+  end
 
   if verifyDirectory then
     verifyArtifacts(verifyDirectory, settings)
@@ -411,6 +489,12 @@ local function run(argv: { string })
 
   if publishDirectory then
     publishArtifacts(publishDirectory, root, settings)
+    return
+  end
+
+  if runtimeDirectory then
+    local forge = process.env('FORGE_BIN') or (root .. '/build/openmw-forge-linux-x64')
+    qualifyRuntime(runtimeDirectory, root, forge, settings, inventoryDirectory ~= nil)
     return
   end
 

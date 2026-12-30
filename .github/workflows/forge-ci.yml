@@ -33,6 +33,8 @@ jobs:
           jess run --trusted tools/release.jsl "$PWD/build/openmw-forge-linux-x64"
       - name: Adversarial compiled executable integration
         run: jess run --trusted --package . tools/integration.jsl "$PWD/build/openmw-forge-linux-x64"
+      - name: Exercise eager XCB provider regressions
+        run: jess run --trusted --package . tests/runtime_relocations.jsl
       - name: Scheduled source selection must be a safe dry run
         run: jess run --trusted --package . tools/uberbranch.jsl --dry-run
       - uses: actions/upload-artifact@v4

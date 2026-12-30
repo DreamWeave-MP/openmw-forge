@@ -41,6 +41,27 @@ For GitHub Pages, use **Settings → Pages → Build and deployment → GitHub A
 
 Set repository variable `JESS_RELEASE_TAG` to a Jess development release containing Forge's required APIs (currently `dev`, which is mutable). The validation and four-hour release workflows run **`jess package test .`**, not `jess workspace test`, and build the executable through `tools/release.jsl`. That script packs a private copy of Forge's package payload, verifies its digest against the source, and does not resolve the documentation lockfile. Therefore a fresh runner needs **no site JPKs** to validate, compile, or run Forge. The separate StroggForge site workflow restores its own pinned tooling and Jess version. `jess workspace sync --locked` is for the documentation authoring workflow, **not** for Forge application CI.
 
+## Runtime qualification artifacts
+
+Every build that produces a release candidate also starts the
+`runtime-qualification` job. It runs beside publication, so a broken rolling
+distro image can't hold a release back, but a failure still marks the workflow
+run as failed. The checks that do block a release stay in the build job: the
+minimal distro smoke, and for Clockwork the Debian 13 Mesa Radeon relocation
+check.
+
+The job uploads a runtime inventory, an index and the qualification
+log under its profile, workflow run and attempt. Use a successfully qualified
+run from the same profile when setting `runtime_baseline_run_id`,
+`runtime_baseline_attempt` and `runtime_baseline_sha256` on a manual run.
+The summary prints the SHA-256 of the index. A comparison verifies that digest
+and the profile's feature set before writing a difference report.
+
+Minimal images qualify
+application dependency closure and launchers first. Debian 13 and Fedora
+graphics images then exercise host providers and feature probes. See
+[Linux runtime dependencies](@/home/docs/runtime-dependencies.md).
+
 ## Scheduled release
 
 OpenMW fork/branch selection belongs in `ci/uberbranch-config.jsl`. The [scheduled release documentation](@/home/docs/release.md) covers permissions, cache reuse, and `das-uberbranch` publishing.

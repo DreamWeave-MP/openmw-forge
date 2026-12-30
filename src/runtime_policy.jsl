@@ -1,0 +1,185 @@
+--!strict
+local fs = require '@dream/fs'
+
+export type Rule = { pattern: string, owner: string, reason: string, validation: string }
+export type Dynamic = {
+  consumer: string, targets: { string }, feature: string, mechanism: string, validation: string,
+}
+
+local Applications = table.freeze {
+  'openmw', 'openmw-launcher', 'openmw-cs', 'openmw-wizard',
+  'openmw-iniimporter', 'openmw-essimporter', 'openmw-navmeshtool',
+  'openmw-bulletobjecttool', 'bsatool', 'esmtool', 'niftest',
+}
+
+local QtPluginDirectories = table.freeze {
+  'platforms', 'egldeviceintegrations', 'xcbglintegrations',
+  'wayland-decoration-client', 'wayland-graphics-integration-client',
+  'wayland-shell-integration', 'imageformats', 'iconengines', 'styles',
+  'generic', 'platforminputcontexts', 'networkinformation', 'tls',
+}
+
+local Rules: { Rule } = {
+  { pattern = '^libxcb%-dri3%.so', owner = 'host', reason = 'Mesa DRI3 synchronization ABI',
+    validation = 'Debian 13 eager RADV relocations' },
+  { pattern = '^libxcb%-present%.so', owner = 'host', reason = 'Mesa Present synchronization ABI',
+    validation = 'Debian 13 eager RADV relocations' },
+  { pattern = '^libxcb%-', owner = 'compatibility-exception',
+    reason = 'EL9 snapshot retained for Qt XCB closure, review each SONAME before removal',
+    validation = 'minimal ELF closure and XCB QPA' },
+  { pattern = '^libxkbcommon', owner = 'compatibility-exception',
+    reason = 'QtGui and XCB closure differ across minimal hosts', validation = 'XCB, Wayland and offscreen QPA' },
+  { pattern = '^libexpat%.so', owner = 'host',
+    reason = 'Use the native provider for Mesa and the unversioned XML imports in bundled Fontconfig',
+    validation = 'five-distro Fontconfig relocations and glyph rasterization, plus Fedora RADV' },
+  { pattern = '^libfontconfig%.so', owner = 'compatibility-exception',
+    reason = 'QtGui requires a provider and usable host font data', validation = 'font enumeration and glyph rendering' },
+  { pattern = '^libpkgconf%.so', owner = 'build-only',
+    reason = 'pkg-config tooling support', validation = 'no packaged ELF consumer' },
+  { pattern = '^libQt6Designer', owner = 'build-only',
+    reason = 'Qt Designer SDK components, review their closure before trimming',
+    validation = 'no supported application or plugin root reaches the component' },
+  { pattern = '^libicutu%.so', owner = 'build-only',
+    reason = 'ICU tools support library',
+    validation = 'inspect consumers and preserve the required ICU cohorts' },
+  { pattern = '^libicutest%.so', owner = 'build-only', reason = 'ICU test support library',
+    validation = 'inspect consumers and preserve the required ICU cohorts' },
+  { pattern = '^libQt6', owner = 'private',
+    reason = 'Qt modules use the matched SDK ABI', validation = 'Qt application and plugin coverage' },
+  { pattern = '^libicu', owner = 'private',
+    reason = 'Preserve distinct engine and Qt ICU cohorts', validation = 'check each exact-major consumer' },
+}
+
+local HostPrefixes = table.freeze {
+  'ld-linux-', 'libc.so', 'libm.so', 'libpthread.so', 'libdl.so', 'librt.so', 'libresolv.so',
+  'libgcc_s.so', 'libstdc++.so', 'libatomic.so', 'libxcb.so', 'libX', 'libwayland-',
+  'libGL', 'libEGL', 'libOpenGL', 'libvulkan', 'libVkLayer_', 'libdrm', 'libgbm', 'libLLVM',
+  'libgallium', 'libasound', 'libatopology', 'libpulse', 'libpipewire', 'libjack',
+  'libgssapi', 'libkrb5', 'libglib-', 'libgthread-', 'libgobject-', 'libgio-', 'libssl', 'libcrypto',
+}
+
+local PrivatePrefixes = table.freeze {
+  'libSDL2', 'libopenal', 'libav', 'libswscale', 'libswresample', 'libosg', 'libOpenThreads',
+  'libboost_', 'libBullet', 'libLinearMath', 'libMyGUI', 'libluajit', 'libunshield',
+  'libyaml-cpp', 'libfmt', 'libcollada', 'liburiparser',
+}
+
+local SharedPrefixes = table.freeze {
+  'libdbus-', 'libsystemd', 'libcap', 'libpsx', 'libcrypt', 'libmount', 'libblkid',
+  'libfreetype', 'libharfbuzz', 'libz.', 'libzstd', 'liblz', 'libbz', 'libbrotli',
+  'libxml', 'libxslt', 'libexslt', 'libpng', 'libjpeg', 'libturbojpeg', 'libtiff', 'libminizip',
+}
+
+local DynamicDependencies: { Dynamic } = {
+  { consumer = 'Qt launcher, editor and wizard', targets = { 'plugins/platforms/', 'plugins/xcbglintegrations/',
+    'plugins/wayland-*-client/', 'plugins/wayland-shell-integration/' },
+    feature = 'Qt display', mechanism = 'Qt plugin registry and QPA selection',
+    validation = 'trace XCB, Wayland and offscreen plugin initialization' },
+  { consumer = 'Qt application', targets = { 'plugins/imageformats/', 'plugins/iconengines/',
+    'plugins/sqldrivers/libqsqlite.so', 'plugins/tls/', 'host OpenSSL and trust data' },
+    feature = 'Qt desktop services', mechanism = 'Qt feature plugin discovery',
+    validation = 'image decode, in-memory SQLite, TLS backend initialization' },
+  { consumer = 'OpenSceneGraph', targets = { 'lib/osgPlugins-*/' }, feature = 'asset decoding and serializers',
+    mechanism = 'OSG registry', validation = 'decode known images and exercise advertised serializers' },
+  { consumer = 'SDL2', targets = { 'host X11, Xi and Xcursor', 'host Wayland', 'host Vulkan loader' },
+    feature = 'window/input/video', mechanism = 'SDL compiled dynamic backend',
+    validation = 'SDL config gate, selected backend and XInput2 version check' },
+  { consumer = 'OpenAL Soft', targets = { 'host ALSA and its configuration/plugins', 'null backend' },
+    feature = 'audio', mechanism = 'OpenAL backend selection', validation = 'null device and host ALSA loading' },
+  { consumer = 'Vulkan and GL dispatch', targets = { 'host ICDs', 'GLVND vendor libraries', 'Mesa DRI modules' },
+    feature = 'Vulkan (Clockwork) and OpenGL', mechanism = 'host dispatch and driver discovery',
+    validation = 'eager host relocations and Lavapipe initialization' },
+}
+
+local function isLibraryFilename(name: string): boolean
+  if name:match('^.+%.so$') then return true end
+  local version = name:match('^.+%.so%.(%d[%d.]*)$')
+  return version ~= nil and not version:find('..', 1, true) and version:sub(-1) ~= '.'
+end
+
+local function reviewedRoot(path: string, role: string?): boolean
+  if role == 'executable' then
+    local name = path:match('^([^/]+)%.x86_64$')
+    return name ~= nil and table.find(Applications, name) ~= nil
+  end
+
+  if role == 'plugin' then
+    local group = path:match('^plugins/([^/]+)/[^/]+$')
+    local filename = fs.fileName(path) or ''
+    return isLibraryFilename(filename) and (
+      (group ~= nil and table.find(QtPluginDirectories, group) ~= nil)
+      or path == 'plugins/sqldrivers/libqsqlite.so'
+      or path:match('^lib/osgPlugins%-[^/]+/osgdb_[^/]+$') ~= nil)
+  end
+
+  return false
+end
+
+local function ownership(name: string, path: string, role: string?, origin: string?): (string, string, string)
+  if path:match('%.so.*%.bak$') then
+    return 'unexpected', 'Incidental library backup', 'check staging filename selection'
+  end
+
+  if reviewedRoot(path, role) then
+    return if role == 'plugin' then 'plugin' else 'private',
+      'Reviewed runtime entry point', 'component and profile smoke'
+  end
+
+  if role and (role ~= 'library' or not path:match('^lib/[^/]+$')) then
+    return 'unexpected', 'ELF outside reviewed runtime destinations', 'review the recursive staging input'
+  end
+
+  for _, rule in Rules do
+    if name:match(rule.pattern) then return rule.owner, rule.reason, rule.validation end
+  end
+
+  for _, prefix in HostPrefixes do
+    if name:sub(1, #prefix) == prefix then
+      return 'host', 'Distribution-owned runtime or graphics stack', 'target-distro loader and backend checks'
+    end
+  end
+
+  for _, prefix in SharedPrefixes do
+    if name:sub(1, #prefix) == prefix then
+      return 'compatibility-exception', 'Shared application and host substrate retained pending ABI qualification',
+        'compare target host symbols and exercise its application consumer'
+    end
+  end
+
+  for _, prefix in PrivatePrefixes do
+    if name:sub(1, #prefix) == prefix then
+      return 'private', 'Application runtime family, review reachability before removal',
+        'packaged closure and supported feature coverage'
+    end
+  end
+
+  if origin == 'vcpkg' or origin == 'qt' then
+    return 'private', 'Application SDK provider, review reachability before removal',
+      'packaged closure and supported feature coverage'
+  end
+
+  return 'unclassified', 'Provider ownership requires staging provenance or review', 'inspect candidate graph'
+end
+
+local function exclusion(name: string, category: string, kind: string): string?
+  if name:match('^libxcb%-dri3%.so') or name:match('^libxcb%-present%.so') or name:match('^libexpat%.so')
+      or (category == 'vcpkg' and (name:match('^libasound') or name:match('^libatopology'))) then
+    return 'Host runtime ownership excludes this staged copy'
+  end
+
+  if category == 'vcpkg' and name:match('^libpkgconf%.so') then
+    return 'pkg-config support is used by the SDK tooling and has no packaged runtime consumer'
+  end
+
+  local expected = if kind == 'dir' then name:match('^osgPlugins%-') ~= nil else isLibraryFilename(name)
+  if not expected then
+    return 'Excluded incidental name outside the ELF runtime filename and plugin layouts'
+  end
+  return nil
+end
+
+return table.freeze {
+  applications = Applications, qtPluginDirectories = QtPluginDirectories,
+  dynamicDependencies = table.freeze(DynamicDependencies), reviewedRoot = reviewedRoot,
+  ownership = ownership, exclusion = exclusion, isLibraryFilename = isLibraryFilename,
+}

@@ -39,7 +39,7 @@ local clockwork: ReleaseProfile = {
       '-DOPENMW_USE_SYSTEM_VMA=OFF',
     },
     artifactNamespace = 'uberbranch-clockwork',
-    distros = 'almalinux-9,ubuntu-24.04',
+    distros = 'almalinux-9,ubuntu-24.04,debian-13',
     features = table.freeze { vulkan = true, luau = true, luaUi = true },
     testPolicy = table.freeze { googleTests = true, packageSmoke = true, qtSmoke = true },
   }

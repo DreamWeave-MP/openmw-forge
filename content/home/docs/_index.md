@@ -38,6 +38,7 @@ required only to build the Forge executable from source.
 - [Four-hour das-uberbranch release](@/home/docs/release.md)
 - [Release-readiness limits](@/home/docs/release-readiness.md)
 - [Validation gates](@/home/docs/validation.md)
+- [Linux runtime dependencies](@/home/docs/runtime-dependencies.md)
 - [Migration audit](@/home/docs/audit.md)
 - [Performance and cache design](@/home/docs/performance.md)
 - [Troubleshooting](@/home/docs/troubleshooting.md)

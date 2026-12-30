@@ -17,6 +17,14 @@ export type Options = {
   output: string,
   depsOutput: string,
   archive: string,
+  inventoryTree: string,
+  inventoryOutput: string,
+  inventoryProvenance: string,
+  inventoryHost: boolean,
+  inventoryIndex: string,
+  inventoryProfile: string,
+  inventoryBaseline: string,
+  inventoryBaselineSha256: string,
   depsSha256: string,
   triplet: string,
   buildType: string,
@@ -37,6 +45,8 @@ export type Options = {
   noCompat: boolean,
   noSmoke: boolean,
   withQt: boolean,
+  graphicsSmoke: boolean,
+  runtimeProbeDir: string,
 }
 
 local Commands: { [string]: boolean } = {
@@ -44,12 +54,14 @@ local Commands: { [string]: boolean } = {
   build = true,
   pipeline = true,
   package = true,
+  probes = true,
   verify = true,
   smoke = true,
+  inventory = true,
   doctor = true,
   help = true,
   version = true,
-  __deps = true, __build = true, __package = true, __verify = true, __smoke = true,
+  __deps = true, __build = true, __package = true, __probes = true, __verify = true, __smoke = true,
 }
 
 local Switches: { [string]: string } = {
@@ -66,6 +78,14 @@ local Switches: { [string]: string } = {
   ['--deps-output'] = 'depsOutput',
   ['--deps-archive'] = 'archive',
   ['--archive'] = 'archive',
+  ['--tree'] = 'inventoryTree',
+  ['--inventory-output'] = 'inventoryOutput',
+  ['--inventory-provenance'] = 'inventoryProvenance',
+  ['--inventory-index'] = 'inventoryIndex',
+  ['--inventory-profile'] = 'inventoryProfile',
+  ['--inventory-baseline'] = 'inventoryBaseline',
+  ['--inventory-baseline-sha256'] = 'inventoryBaselineSha256',
+  ['--runtime-probe-dir'] = 'runtimeProbeDir',
   ['--deps-sha256'] = 'depsSha256',
   ['--triplet'] = 'triplet',
   ['--build-type'] = 'buildType',
@@ -88,6 +108,8 @@ local Booleans: { [string]: string } = {
   ['--no-compat'] = 'noCompat',
   ['--no-smoke'] = 'noSmoke',
   ['--with-qt'] = 'withQt',
+  ['--graphics-smoke'] = 'graphicsSmoke',
+  ['--inventory-host'] = 'inventoryHost',
 }
 
 local function defaults(root: string): Options
@@ -107,6 +129,14 @@ local function defaults(root: string): Options
     output = root .. '/artifacts/openmw',
     depsOutput = root .. '/artifacts/deps',
     archive = '',
+    inventoryTree = '',
+    inventoryOutput = '',
+    inventoryProvenance = '',
+    inventoryHost = false,
+    inventoryIndex = '',
+    inventoryProfile = '',
+    inventoryBaseline = '',
+    inventoryBaselineSha256 = '',
     depsSha256 = '',
     triplet = config.triplet,
     buildType = config.buildType,
@@ -127,6 +157,8 @@ local function defaults(root: string): Options
     noCompat = false,
     noSmoke = false,
     withQt = false,
+    graphicsSmoke = false,
+    runtimeProbeDir = '',
   }
 end
 
@@ -181,6 +213,8 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif booleanKey == 'noCompat' then options.noCompat = true
       elseif booleanKey == 'noSmoke' then options.noSmoke = true
       elseif booleanKey == 'withQt' then options.withQt = true
+      elseif booleanKey == 'graphicsSmoke' then options.graphicsSmoke = true
+      elseif booleanKey == 'inventoryHost' then options.inventoryHost = true
       end
     elseif flag == '--cmake-arg' or flag == '--jobs' or flag == '--require-feature' then
       local value = inline
@@ -239,6 +273,14 @@ local function parse(argv: { string }, root: string): (Options?, string?)
       elseif field == 'output' then options.output = value
       elseif field == 'depsOutput' then options.depsOutput = value
       elseif field == 'archive' then options.archive = value
+      elseif field == 'inventoryTree' then options.inventoryTree = value
+      elseif field == 'inventoryOutput' then options.inventoryOutput = value
+      elseif field == 'inventoryProvenance' then options.inventoryProvenance = value
+      elseif field == 'inventoryIndex' then options.inventoryIndex = value
+      elseif field == 'inventoryProfile' then options.inventoryProfile = value
+      elseif field == 'inventoryBaseline' then options.inventoryBaseline = value
+      elseif field == 'inventoryBaselineSha256' then options.inventoryBaselineSha256 = value
+      elseif field == 'runtimeProbeDir' then options.runtimeProbeDir = value
       elseif field == 'depsSha256' then options.depsSha256 = value
       elseif field == 'triplet' then options.triplet = value
       elseif field == 'buildType' then options.buildType = value

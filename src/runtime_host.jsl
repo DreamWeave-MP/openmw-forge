@@ -1,0 +1,167 @@
+--!strict
+local process = require '@dream/process'
+local util = require '@forge/native-util'
+
+export type Diagnostic = { severity: string, consumer: string, message: string, provider: string? }
+
+local function diagnose(output: string, consumer: string, packageLib: string?): { Diagnostic }
+  local prefix = packageLib or '/pkg/lib/'
+  local providers: { [string]: string } = {}
+  local findings: { Diagnostic } = {}
+  for line in output:gmatch('[^\r\n]+') do
+    local name, path = line:match('^%s*(%S+)%s+=>%s+(/.-)%s+%(%x*[xX]?%x*%)')
+    if name and path then
+      providers[name] = path
+      if path:sub(1, #prefix) == prefix then
+        table.insert(findings, { severity = 'overlap', consumer = consumer, message = name, provider = path })
+      elseif name == 'libxcb-dri3.so.0' or name == 'libxcb-present.so.0' or name == 'libexpat.so.1' then
+        table.insert(findings, { severity = 'host-provider', consumer = consumer, message = name, provider = path })
+      end
+    end
+  end
+
+  for line in output:gmatch('[^\r\n]+') do
+    local message = line:gsub('^%s+', '')
+    local symbol = message:match('undefined symbol:%s*([^%s,]+)')
+    if symbol then
+      local soname = if symbol:match('^xcb_dri3_') then 'libxcb-dri3.so.0'
+        elseif symbol:match('^xcb_present_') then 'libxcb-present.so.0'
+        else nil
+      table.insert(findings, { severity = 'missing-symbol', consumer = consumer, message = message,
+        provider = if soname then providers[soname] else nil })
+    elseif message:find('no version information available', 1, true) then
+      table.insert(findings, { severity = 'version-warning', consumer = consumer, message = message,
+        provider = message:match('(/pkg/lib/[^:]+): no version information') })
+    elseif message:find('not found', 1, true) or message:find('cannot open shared object', 1, true) then
+      table.insert(findings, { severity = 'missing-requirement', consumer = consumer, message = message,
+        provider = message:match('(/pkg/lib/[^:]+): version') })
+    end
+  end
+  return findings
+end
+
+local function command(image: string, volume: string, invocation: { string },
+  environment: { string }?, probeVolume: string?): { string }
+  local argv = {
+    'run', '--rm', '--network', 'none', '-v', volume, '-w', '/pkg',
+    '-e', 'LD_LIBRARY_PATH=/pkg/lib', '-e', 'QT_PLUGIN_PATH=/pkg/plugins',
+    '-e', 'LC_ALL=C',
+  }
+
+  if probeVolume then
+    table.insert(argv, '-v')
+    table.insert(argv, probeVolume)
+  end
+
+  for _, setting in environment or {} do
+    table.insert(argv, '-e')
+    table.insert(argv, setting)
+  end
+  table.insert(argv, image)
+  for _, value in { 'timeout', '--signal=TERM', '--kill-after=2s', '120s' } do table.insert(argv, value) end
+  for _, value in invocation do table.insert(argv, value) end
+  return argv
+end
+
+local function check(engine: string, image: string, volume: string, tag: string,
+  path: string, eager: boolean, optional: boolean?): { string }
+  local argv = if eager then { 'ldd', '-r', path } else { 'ldd', path }
+  local result, failure = process.run(engine, command(image, volume, argv),
+    { stdout = 'capture', stderr = 'capture' })
+  if not result then return { `{tag}: {path}: could not run host loader probe: {failure or 'unknown'}` } end
+
+  local stdout, stderr = result.stdout or '', result.stderr or ''
+  if optional and not result.success and stdout == '' and stderr:find('No such file', 1, true) then
+    print(`FORGE_HOST status=unavailable distro={tag} consumer={path}`)
+    return {}
+  end
+
+  local issues: { string } = {}
+  for _, finding in diagnose(stdout .. '\n' .. stderr, path) do
+    local provider = if finding.provider then ' provider=' .. finding.provider else ''
+    print(`FORGE_HOST status={finding.severity} distro={tag} consumer={path}{provider} {finding.message}`)
+    if finding.severity == 'missing-symbol' or finding.severity == 'missing-requirement' then
+      table.insert(issues, `{tag}: {path}:{provider} {finding.message}`)
+    end
+  end
+
+  if not result.success and #issues == 0 then
+    table.insert(issues, `{tag}: {path}: ldd failed: {stderr:gsub('%s+$', '')}`)
+  end
+
+  if #issues == 0 then print(`FORGE_HOST status=pass distro={tag} consumer={path} eager={tostring(eager)}`) end
+  return issues
+end
+
+local function lavapipeManifest(engine: string, image: string, volume: string): string?
+  local listing = util.checked(engine, command(image, volume, { 'ls', '-1', '/usr/share/vulkan/icd.d' }))
+  for file in listing:gmatch('[^\r\n]+') do
+    if file == 'lvp_icd.json' or file == 'lvp_icd.x86_64.json' then
+      return '/usr/share/vulkan/icd.d/' .. file
+    end
+  end
+  return nil
+end
+
+local function lavapipe(engine: string, image: string, volume: string, tag: string): { string }
+  local path = lavapipeManifest(engine, image, volume)
+  if not path then return { `{tag}: Lavapipe manifest missing` } end
+
+  local result = process.run(engine, command(image, volume, { 'vulkaninfo', '--summary' }, {
+    'LD_BIND_NOW=1', 'VK_DRIVER_FILES=' .. path, 'VK_ICD_FILENAMES=' .. path,
+    'XDG_RUNTIME_DIR=/tmp',
+  }), { stdout = 'capture', stderr = 'capture' })
+
+  local stdout = if result then result.stdout or '' else ''
+  local device = stdout:match('deviceName%s*=%s*([^\r\n]+)')
+  if not result or not result.success or not device or not device:lower():find('llvmpipe', 1, true) then
+    return { `{tag}: eager Lavapipe enumeration failed: {if result then result.stderr or '' else ''}` }
+  end
+
+  print(`FORGE_HOST status=pass distro={tag} consumer=Lavapipe device={device}`)
+  return {}
+end
+
+local function functional(engine: string, image: string, volume: string, probeVolume: string, tag: string): { string }
+  local manifest = lavapipeManifest(engine, image, volume)
+  if not manifest then return { `{tag}: Lavapipe manifest missing` } end
+
+  local tests: { { name: string, argv: { string }, env: { string } } } = {
+    { name = 'GLX software context', argv = { 'xvfb-run', '-a', 'glxinfo', '-B' },
+      env = { 'LIBGL_ALWAYS_SOFTWARE=1' } },
+    { name = 'Qt offscreen', argv = { '/probes/forge-probe-qt', 'offscreen' }, env = { 'QT_QPA_PLATFORM=offscreen' } },
+    { name = 'Qt XCB', argv = { 'xvfb-run', '-a', '/probes/forge-probe-qt', 'xcb' }, env = { 'QT_QPA_PLATFORM=xcb' } },
+    { name = 'Qt Wayland', argv = { '/probes/forge-probe-wayland', '/probes/forge-probe-qt', 'wayland' },
+      env = { 'QT_QPA_PLATFORM=wayland' } },
+    { name = 'SDL X11', argv = { 'xvfb-run', '-a', '/probes/forge-probe-sdl', 'x11' }, env = { 'SDL_VIDEODRIVER=x11' } },
+    { name = 'SDL Wayland', argv = { '/probes/forge-probe-wayland', '/probes/forge-probe-sdl', 'wayland' },
+      env = { 'SDL_VIDEODRIVER=wayland' } },
+    { name = 'OSG assets', argv = { '/probes/forge-probe-osg' }, env = {} },
+    { name = 'OpenAL null', argv = { '/probes/forge-probe-audio', 'null' }, env = { 'ALSOFT_DRIVERS=null' } },
+    { name = 'OpenAL ALSA', argv = { '/probes/forge-probe-audio', 'alsa' }, env = { 'ALSOFT_DRIVERS=alsa' } },
+    { name = 'Lavapipe device', argv = { '/probes/forge-probe-vulkan' },
+      env = { 'LD_BIND_NOW=1', 'VK_DRIVER_FILES=' .. manifest, 'VK_ICD_FILENAMES=' .. manifest } },
+  }
+  local issues: { string } = {}
+  for _, test in tests do
+    local result, failure = process.run(engine, command(image, volume, test.argv, test.env, probeVolume),
+      { stdout = 'capture', stderr = 'capture' })
+    if result and result.success then
+      print(`FORGE_FUNCTIONAL status=pass distro={tag} feature={test.name}\n{result.stdout or ''}`)
+      local warnings = 0
+      for line in (result.stderr or ''):gmatch('[^\r\n]+') do
+        if line:match('^Fontconfig warning:') then warnings += 1 end
+      end
+
+      if warnings > 0 then
+        print(`FORGE_FUNCTIONAL status=warning distro={tag} feature={test.name} fontconfig_warnings={warnings}`)
+      end
+    else
+      print(`FORGE_FUNCTIONAL status=fail distro={tag} feature={test.name}`)
+      table.insert(issues, `{tag}: {test.name}: {failure or ''} {if result then result.stderr or '' else ''}`)
+    end
+  end
+  return issues
+end
+
+return table.freeze { diagnose = diagnose, command = command, check = check, lavapipe = lavapipe, functional = functional }

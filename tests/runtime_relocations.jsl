@@ -1,0 +1,89 @@
+#!/usr/bin/env jess
+--!strict
+-- Real loader relocations with two tiny same-SONAME replacements.
+local fs = require '@dream/fs'
+local util = require '@forge/native-util'
+local host = require '@forge/runtime-host'
+local inventory = require '@forge/runtime-inventory'
+local process = require '@dream/process'
+
+local Families = {
+  { 'libxcb-dri3.so.0', 'xcb_dri3_import_syncobj_checked' },
+  { 'libxcb-present.so.0', 'xcb_present_pixmap_synced' },
+}
+
+local function verify(root: string)
+  local packageLib = root .. '/lib/'
+  util.mkdir(packageLib)
+  for _, family in Families do
+    local name, symbol = family[1], family[2]
+    util.write(root .. '/provider.c', 'int ' .. symbol .. '(void) { return 1; }\n')
+    util.stream('cc', { '-shared', '-fPIC', '-Wl,-soname,' .. name,
+      '-o', root .. '/' .. name, root .. '/provider.c' })
+    util.write(root .. '/old.c', 'int old_protocol(void) { return 0; }\n')
+    util.stream('cc', { '-shared', '-fPIC', '-Wl,-soname,' .. name,
+      '-o', root .. '/old-' .. name, root .. '/old.c' })
+  end
+
+  util.write(root .. '/consumer.c', [[
+extern int xcb_dri3_import_syncobj_checked(void);
+extern int xcb_present_pixmap_synced(void);
+int exercise_icd(void) {
+  return xcb_dri3_import_syncobj_checked() + xcb_present_pixmap_synced();
+}
+]])
+  local icd = root .. '/libvulkan_fixture.so'
+  util.stream('cc', { '-shared', '-fPIC', '-Wl,-z,defs', '-Wl,-rpath,$ORIGIN',
+    '-o', icd, root .. '/consumer.c', root .. '/' .. Families[1][1], root .. '/' .. Families[2][1] })
+  local env = { LD_LIBRARY_PATH = packageLib, LC_ALL = 'C' }
+
+  local function findingsFor(arguments: { string }): { host.Diagnostic }
+    local result = process.run('ldd', arguments, { stdout = 'capture', stderr = 'capture', env = env })
+    assert(result, 'cannot execute ldd against runtime fixture')
+    return host.diagnose((result.stdout or '') .. '\n' .. (result.stderr or ''), icd, packageLib)
+  end
+
+  for _, family in Families do
+    local name, symbol = family[1], family[2]
+    util.copy(root .. '/old-' .. name, packageLib .. name)
+    local missing = 0
+    for _, finding in findingsFor({ '-r', icd }) do
+      if finding.severity ~= 'missing-symbol' then continue end
+
+      assert(finding.message:find(symbol, 1, true), finding.message)
+      assert(finding.provider == packageLib .. name, 'relocation must identify the selected provider')
+      missing += 1
+    end
+
+    assert(missing == 1, 'eager fixture must reject ' .. name)
+    for _, finding in findingsFor({ icd }) do
+      assert(finding.severity ~= 'missing-symbol', 'fixture must distinguish basic ldd from eager binding')
+    end
+
+    util.remove(packageLib .. name)
+    print('PASS eager regression identifies ' .. name .. ' and ' .. symbol)
+  end
+
+  for _, finding in findingsFor({ '-r', icd }) do
+    assert(finding.severity ~= 'missing-symbol' and finding.severity ~= 'missing-requirement',
+      'corrected fixture must resolve both host providers')
+  end
+  print('PASS both host providers resolve after removing the incompatible files')
+
+  local sdk = root .. '/package/lib/'
+  util.copy(root .. '/' .. Families[1][1], sdk .. 'provider.so.0.0')
+  util.copy(root .. '/old-' .. Families[1][1], sdk .. 'provider.so.0.0.bak')
+  assert((fs.symlink('provider.so.0.0', sdk .. Families[1][1])))
+  util.stream('ln', { sdk .. 'provider.so.0.0', sdk .. 'provider.so.0.1' })
+  local report = inventory.collect(root .. '/package')
+  assert(#report.duplicateSonames[Families[1][1]] == 2, 'backup must be detected as a second ELF provider')
+  assert(report.symlinkCount == 1 and report.elfCount == 3, 'hard link and symlink must not add providers')
+  print('PASS inventory distinguishes distinct ELF backups from hard links and symlinks')
+end
+
+local root = util.checked('mktemp', { '-d', '-t', 'forge-relocations.XXXXXXXX' }):match('^([^\r\n]+)')
+if not root or not fs.isDir(root) then error('cannot allocate relocation fixture') end
+-- Compiler and fixture assertions may throw. Clean the private scratch.
+local ok, failure = pcall(verify, root)
+util.remove(root)
+if not ok then error(tostring(failure)) end
