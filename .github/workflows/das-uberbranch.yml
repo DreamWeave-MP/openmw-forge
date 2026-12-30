@@ -449,7 +449,7 @@ jobs:
           if [[ -f "$BUILD_LOG" ]]; then
             echo '' >> "$GITHUB_STEP_SUMMARY"
             echo '### Completed smoke outcomes' >> "$GITHUB_STEP_SUMMARY"
-            distro_passes=$(grep -Ec '^PASS (almalinux|debian|ubuntu|fedora|archlinux|opensuse|voidlinux):' "$BUILD_LOG" || true)
+            distro_passes=$(grep -Ec '^PASS [^ ]+: binary \+ launcher ' "$BUILD_LOG" || true)
             distro_failures=$(grep -c '^FORGE_SMOKE_FAILURE distro=' "$BUILD_LOG" || true)
             echo "- Per-launcher distro smoke commands: $distro_passes passed; $distro_failures failed" >> "$GITHUB_STEP_SUMMARY"
             grep -E '^(PASS (almalinux|debian|ubuntu|fedora|archlinux|opensuse|voidlinux):|FORGE_SMOKE_FAILURE distro=|PASS Clockwork Vulkan|PASS tarball smoke)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
@@ -458,7 +458,7 @@ jobs:
               echo '' >> "$GITHUB_STEP_SUMMARY"
               echo '### Runtime dependency qualification' >> "$GITHUB_STEP_SUMMARY"
               grep -E '^FORGE_(RUNTIME_|FUNCTIONAL)' "$BUILD_LOG" >> "$GITHUB_STEP_SUMMARY" || true
-              for status in pass overlap version-warning missing-symbol missing-requirement; do
+              for status in pass host-provider overlap version-warning missing-symbol missing-requirement unavailable; do
                 count=$(grep -c "^FORGE_HOST status=$status " "$BUILD_LOG" || true)
                 echo "- Host $status records: $count" >> "$GITHUB_STEP_SUMMARY"
               done

@@ -186,10 +186,12 @@ local function imageDockerfile(tag: string, vulkanRuntime: boolean?): string
   return `FROM {image[1]}\nRUN {install}\n`
 end
 
-local function graphicsDockerfile(tag: string, minimalTag: string): string
+local function graphicsDockerfile(tag: string, minimalTag: string, extended: boolean): string
   local graphics = GraphicsImages[tag]
   if not graphics then error('no graphics qualification image for ' .. tag) end
-  return `FROM {minimalTag}\nRUN {graphics[2]}\n`
+  local install = if extended then graphics[2]
+    else 'apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers'
+  return `FROM {minimalTag}\nRUN {install}\n`
 end
 
 local function minimalImageTag(distro: string, vulkan: boolean): string
@@ -300,15 +302,23 @@ local function mesaCommand(imageTag: string, volume: string): { string }
   return host.command(imageTag, volume, { 'ldd', '-r', '/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so' })
 end
 
-local function graphicsAudit(options: Options, tag: string, stageVolume: string, minimalTag: string): { string }
+local function graphicsAudit(options: Options, tag: string, stageVolume: string,
+  minimalTag: string, extended: boolean): { string }
   local config = GraphicsImages[tag]
   if not config then error('graphics qualification unavailable for ' .. tag) end
-  local dir = options.root .. '/work/forge-smoke-images/' .. tag .. '-graphics'
-  -- The rich image extends the exact minimal image whose closure already passed.
+  local suffix = if extended then '-graphics' else '-radv'
+  local dir = options.root .. '/work/forge-smoke-images/' .. tag .. suffix
+  -- Extend the exact minimal image whose closure already passed.
   util.mkdir(dir)
-  util.write(dir .. '/Dockerfile', graphicsDockerfile(tag, minimalTag))
-  local imageTag = minimalTag .. '-graphics'
+  util.write(dir .. '/Dockerfile', graphicsDockerfile(tag, minimalTag, extended))
+  local imageTag = minimalTag .. suffix
   util.stream(options.engine, { 'build', '-t', imageTag, '-f', dir .. '/Dockerfile', dir })
+
+  if not extended then
+    local problems = host.check(options.engine, imageTag, stageVolume, tag, config[1] .. '/libvulkan_radeon.so', true)
+    if #problems == 0 then print(`PASS {tag}: Mesa RADV relocations`) end
+    return problems
+  end
 
   local issues: { string } = {}
   for _, name in { 'libvulkan_radeon.so', 'libvulkan_intel.so', 'libvulkan_lvp.so',
@@ -535,11 +545,12 @@ local function multiSmoke(options: Options, staging: string)
   local graphicsProblems: { string } = {}
   local ranGraphics = false
   for _, tag in selected do
-    if needsMesaAudit(tag, vulkanRuntime) or (options.graphicsSmoke and GraphicsImages[tag]) then
-      ranGraphics = true
-      for _, problem in graphicsAudit(options, tag, volume, minimalImageTag(tag, vulkanRuntime)) do
-        table.insert(graphicsProblems, problem)
-      end
+    local extended = options.graphicsSmoke and GraphicsImages[tag] ~= nil
+    if not extended and not needsMesaAudit(tag, vulkanRuntime) then continue end
+
+    ranGraphics = ranGraphics or extended
+    for _, problem in graphicsAudit(options, tag, volume, minimalImageTag(tag, vulkanRuntime), extended) do
+      table.insert(graphicsProblems, problem)
     end
   end
 

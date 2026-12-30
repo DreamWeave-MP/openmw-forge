@@ -117,4 +117,6 @@ The relocation fixture reproduces the original XCB failure using tiny
 providers with the same SONAME as DRI3 or Present and either a missing DRI3
 import or a missing Present import. It verifies eager relocation fails for
 each provider independently, and succeeds once the replacements are removed.
-The default Vulkan Debian 13 smoke uses the real Mesa RADV library.
+The default Vulkan Debian 13 smoke adds the real Mesa RADV library in a
+separate image layer. The full graphics and functional matrix is opt-in for
+local and manual runs.
