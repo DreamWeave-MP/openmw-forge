@@ -28,6 +28,7 @@ local profileSettingsJson = json.encodeTable {
   ref = selected.ref,
   release_tag = selected.releaseTag,
   jobs = tostring(selected.jobs),
+  lto = selected.lto,
   distros = selected.distros,
   cmake_args = cmakeArgs,
   features = {

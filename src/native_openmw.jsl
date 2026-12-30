@@ -165,10 +165,13 @@ end
 
 -- An LTO link optimizes the whole program, so it needs far more memory and time than a normal one.
 -- One at a time, with a thread per build job: GCC's default is a thread for every CPU.
+-- Linking Qt code, which is position-independent, with code that isn't makes GCC drop -fPIC from all of it.
+-- The program then copies Qt's class data, Qt no longer recognizes QApplication, and the launcher aborts.
+-- -mno-direct-extern-access prevents those copies.
 local function ltoFlags(jobs: number): { string }
   return {
     '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON',
-    '-DCMAKE_EXE_LINKER_FLAGS=-flto=' .. tostring(jobs),
+    '-DCMAKE_EXE_LINKER_FLAGS=-flto=' .. tostring(jobs) .. ' -mno-direct-extern-access',
     '-DCMAKE_JOB_POOLS=link=1',
     '-DCMAKE_JOB_POOL_LINK=link',
   }

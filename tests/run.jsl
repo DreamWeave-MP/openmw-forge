@@ -912,7 +912,8 @@ suite.describe('path and configuration safety', function()
   suite.it('limits LTO links to one at a time and one thread per job', function()
     local flags = nativeOpenmw.ltoFlags(6)
     test.expect(has(flags, '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON')).toBeTruthy()
-    test.expect(has(flags, '-DCMAKE_EXE_LINKER_FLAGS=-flto=6')).toBeTruthy()
+    -- Without the second flag the launcher, wizard and OpenMW-CS crash at startup.
+    test.expect(has(flags, '-DCMAKE_EXE_LINKER_FLAGS=-flto=6 -mno-direct-extern-access')).toBeTruthy()
     test.expect(has(flags, '-DCMAKE_JOB_POOLS=link=1')).toBeTruthy()
     test.expect(has(flags, '-DCMAKE_JOB_POOL_LINK=link')).toBeTruthy()
   end)
@@ -1345,7 +1346,7 @@ suite.describe('scheduled das-uberbranch release contract', function()
     local duplicateTag = {
       id = clockwork.id, repository = clockwork.repository, ref = clockwork.ref,
       releaseTag = releaseProfiles.upstream.releaseTag, releaseTitle = clockwork.releaseTitle,
-      jobs = clockwork.jobs, cmakeArgs = clockwork.cmakeArgs, artifactNamespace = clockwork.artifactNamespace,
+      jobs = clockwork.jobs, lto = clockwork.lto, cmakeArgs = clockwork.cmakeArgs, artifactNamespace = clockwork.artifactNamespace,
       distros = clockwork.distros, features = clockwork.features,
       testPolicy = clockwork.testPolicy,
     }
@@ -1365,7 +1366,7 @@ suite.describe('scheduled das-uberbranch release contract', function()
     local invalid = {
       id = clockwork.id, repository = clockwork.repository, ref = clockwork.ref,
       releaseTag = clockwork.releaseTag, releaseTitle = clockwork.releaseTitle,
-      jobs = clockwork.jobs, cmakeArgs = {}, artifactNamespace = clockwork.artifactNamespace,
+      jobs = clockwork.jobs, lto = clockwork.lto, cmakeArgs = {}, artifactNamespace = clockwork.artifactNamespace,
       distros = clockwork.distros, features = clockwork.features,
       testPolicy = clockwork.testPolicy,
     }
@@ -1392,7 +1393,7 @@ suite.describe('scheduled das-uberbranch release contract', function()
     local upstream = {
       id = base.id, repository = base.repository, ref = base.ref,
       releaseTag = base.releaseTag, releaseTitle = base.releaseTitle, jobs = base.jobs,
-      cmakeArgs = base.cmakeArgs, artifactNamespace = base.artifactNamespace,
+      lto = base.lto, cmakeArgs = base.cmakeArgs, artifactNamespace = base.artifactNamespace,
       distros = base.distros, features = base.features,
       testPolicy = { googleTests = false, packageSmoke = true, qtSmoke = false },
     }
@@ -1440,6 +1441,9 @@ suite.describe('scheduled das-uberbranch release contract', function()
     if not parsed then return end
     local plan, reason = planning.build(parsed)
     test.expect(plan ~= nil and reason == nil).toBeTruthy()
+    -- Release builds of Clockwork use LTO, which only bfd can link; upstream keeps lld.
+    test.expect(parsed.lto and parsed.linker == 'bfd').toBeTruthy()
+    test.expect(has(uber.buildOnlyArgs(releaseProfiles.upstream, '/tmp/upstream-output', sha), '--lto')).toBeFalsy()
     local expected = source.buildPath(root, config.repository, sha)
     test.expect(parsed.build).toBe(expected)
     test.expect(expected).toContain('/work/build-')
