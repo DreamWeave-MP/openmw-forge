@@ -368,6 +368,20 @@ end
 
 local empty = scratch .. '/empty'
 util.mkdir(empty)
+local auditTree = scratch .. '/runtime-inventory-fixture'
+local auditOutput = scratch .. '/runtime-inventory.json'
+util.copy('/bin/true', auditTree .. '/openmw.x86_64')
+util.write(auditTree .. '/resources/data.txt', 'fixture bytes\n')
+local auditArgs = { 'inventory', '--tree', auditTree, '--inventory-output', auditOutput }
+local audit = invoke(auditArgs, empty)
+check(audit.success, 'standalone runtime inventory must work without the checkout: ' .. (audit.stderr or ''))
+local auditContents = util.file(auditOutput)
+check(auditContents:find('"elfCount":1', 1, true) ~= nil, 'runtime inventory must record the real ELF')
+check(auditContents:find(util.sha256(auditTree .. '/resources/data.txt'), 1, true) ~= nil,
+  'runtime inventory must hash ordinary package files')
+check(invoke(auditArgs, empty).success and util.file(auditOutput) == auditContents,
+  'runtime inventory is stable for the same bytes')
+
 local dry = invoke({ 'deps', '--dry-run' }, empty)
 check(dry.success, 'the standalone executable must plan without a workspace')
 check((dry.stdout or ''):find('openmw-forge:alma9', 1, true) ~= nil, 'missing AlmaLinux 9 native image')

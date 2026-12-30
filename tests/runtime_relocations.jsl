@@ -74,10 +74,11 @@ int exercise_icd(void) {
   util.copy(root .. '/' .. Families[1][1], sdk .. 'provider.so.0.0')
   util.copy(root .. '/old-' .. Families[1][1], sdk .. 'provider.so.0.0.bak')
   assert((fs.symlink('provider.so.0.0', sdk .. Families[1][1])))
+  util.stream('ln', { sdk .. 'provider.so.0.0', sdk .. 'provider.so.0.1' })
   local report = inventory.collect(root .. '/package')
   assert(#report.duplicateSonames[Families[1][1]] == 2, 'backup must be detected as a second ELF provider')
-  assert(report.symlinkCount == 1 and report.elfCount == 2, 'alias must not count as a provider')
-  print('PASS inventory distinguishes ELF backups from aliases')
+  assert(report.symlinkCount == 1 and report.elfCount == 3, 'hard link and symlink must not add providers')
+  print('PASS inventory distinguishes distinct ELF backups from hard links and symlinks')
 end
 
 local root = util.checked('mktemp', { '-d', '-t', 'forge-relocations.XXXXXXXX' }):match('^([^\r\n]+)')
